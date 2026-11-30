@@ -30,7 +30,6 @@ const retiredSkillNames = new Set([
   ["split", "execution"].join("-"),
   ["split", "report"].join("-"),
   ["split", "test"].join("-"),
-  ["sync", "agent", "harness", "pcwin"].join("-"),
   ["visual", "fidelity"].join("-"),
   ["antigravity", "executor"].join("-"),
   ["summar", "ize"].join(""),
