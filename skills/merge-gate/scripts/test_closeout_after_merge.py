@@ -49,6 +49,12 @@ class CloseoutAfterMergeTests(unittest.TestCase):
             self.assertIsNone(run(bash(command)), command)
         self.assertIsNone(run({"tool_name": "Read", "tool_input": {"file_path": "x"}}))
 
+    def test_silent_when_the_merge_command_failed(self):
+        for response in [{"exit_code": 1}, {"exitCode": 2}, {"is_error": True}]:
+            event = dict(bash("gh pr merge 53 --squash"), tool_response=response)
+            self.assertIsNone(run(event), response)
+        self.assertIn("task-closeout", run(dict(bash("gh pr merge 53 --squash"), tool_response={"exit_code": 0})))
+
     def test_ignores_malformed_input(self):
         out = subprocess.run([sys.executable, str(HOOK)], input="not json", capture_output=True, text=True)
         self.assertEqual((out.returncode, out.stdout), (0, ""))

@@ -15,7 +15,7 @@ A workflow is simple by nature. It proves only what the author's machine cannot:
 
 - The PR job finishes in about 2 minutes of work on a warm cache; merge-to-deploy in about 5. A step past that is a finding to remove or move, never a budget to raise.
 - The push to main does not re-validate: branch protection requires the PR check with the branch up to date (`strict`), so main receives the tested tree. Where the plan offers no branch protection, the deploy job starts with a provenance guard instead: a successful run of the PR workflow on the PR head whose tree equals the deployed tree.
-- Jobs run on GitHub-hosted runners. The self-hosted runner (`pcwin`) is the fallback for an exhausted quota: the selector keeps hosted as the default (`vars.ACTIONS_RUNNER_LABELS_CI || '["ubuntu-latest"]'`), and the variable is set only while the quota is out.
+- Jobs run on GitHub-hosted runners. A self-hosted runner is the fallback for an exhausted quota: the selector keeps hosted as the default (`vars.ACTIONS_RUNNER_LABELS_CI || '["ubuntu-latest"]'`), and the variable is set only while the quota is out.
 - More jobs are fine when they cut time or isolate secrets (parallel builds, several deploy targets), stated in a `# ci-jobs: <reason>` comment in the workflow.
 - Adding a job, trigger or step needs a stated reason. When you touch a workflow that breaks this rule, trim it in the same change.
 

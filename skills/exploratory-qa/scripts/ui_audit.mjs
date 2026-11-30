@@ -166,8 +166,8 @@ async function auditViewport(page, viewport, options) {
           if (r.width < 1 || r.height < 1 || r.top > window.innerHeight * 2) continue
           const cs = getComputedStyle(el)
           if (cs.visibility === "hidden" || cs.position === "fixed") continue
-          // Site chrome (footer) and full-width rules are not content: a footer border spanning
-          // the column hid a 720 px form on a 1920 px screen (a real case).
+          // Site chrome (footer) and full-width rules are not content: a full-width footer border
+          // would otherwise hide a narrow form on a wide screen.
           if (el.closest("footer, [role=contentinfo]")) continue
           const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
           if (!hasText && r.width >= 0.9 * (document.documentElement.clientWidth - mr.left)) continue
@@ -351,7 +351,8 @@ async function auditViewport(page, viewport, options) {
             const ratio = contrastRatio(blendedFg, bg)
             const fontSize = parseFloat(style.fontSize) || 14
             const fontWeight = Number(style.fontWeight) || 400
-            const isLarge = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700)
+            // WCAG large text: 18 pt (24 CSS px), or 14 pt (18.66 CSS px) when bold.
+            const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700)
             const minRatio = isLarge ? 3.0 : 4.5
             if (ratio < minRatio - 0.1) {
               violations.push({
@@ -543,9 +544,8 @@ async function auditViewport(page, viewport, options) {
         }
       }
 
-      // Controls side by side in one row must share one height (a reviewer complained
-      // repeatedly about "Adicionar imagens" taller than "Ordenar · Medidas · Mais", then about a
-      // 36 px measurement field next to a 32 px button). Fields count as controls; checkboxes,
+      // Controls side by side in one row must share one height (a button taller than its
+      // neighbours, or a field next to a shorter button). Fields count as controls; checkboxes,
       // radios and switches do not.
       const rowButtons = [
         ...document.querySelectorAll(

@@ -11,10 +11,10 @@ Every open PR ends **landed** (merged, and any deploy it triggers watched to gre
 ## 1. Read the PR
 
 ```bash
-gh pr view <pr> --json number,url,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,files,baseRefName
+gh pr view <pr> --json number,url,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,files,baseRefName,headRefOid
 ```
 
-Know the CI state on the head SHA, whether the review this change owes approved, unresolved threads, mergeability, and the risk class judged from the diff. `reviewDecision: REVIEW_REQUIRED` or `mergeStateStatus: BLOCKED` means the repository wants a person: escalate and name whose review it waits on.
+Note `headRefOid`: CI and the review belong to that SHA. Know the CI state on the head SHA, whether the review this change owes approved, unresolved threads, mergeability, and the risk class judged from the diff. `reviewDecision: REVIEW_REQUIRED` or `mergeStateStatus: BLOCKED` means the repository wants a person: escalate and name whose review it waits on.
 
 ## 2. Classify the risk
 
@@ -23,7 +23,7 @@ Know the CI state on the head SHA, whether the review this change owes approved,
 ## 3. Land or escalate
 
 - **Review owed and missing**: run `code-review`, then start this gate again.
-- **Routine, CI green, owed review approved, no open threads, mergeable**: land it under standing authorization. A stack lands with one `gh stack merge <top PR> --yes`; otherwise `gh pr merge <pr> --squash` (or the repository's usual method). Watch any deploy it triggers until green; a failed deploy is escalated at once. The PostToolUse hook `scripts/closeout_after_merge.py` then reminds you to run `task-closeout`.
+- **Routine, CI green, owed review approved, no open threads, mergeable**: land it under standing authorization. A stack lands with one `gh stack merge <top PR> --yes`; otherwise `gh pr merge <pr> --squash --match-head-commit <headRefOid>` (or the repository's usual method), so a push after the check cannot land unreviewed. Watch any deploy it triggers until green; a failed deploy is escalated at once. The PostToolUse hook `scripts/closeout_after_merge.py` then reminds you to run `task-closeout`.
 - **Risky, blocked by repository rules, or failing a condition you cannot fix**: escalate.
 
 **To escalate**, send a one-line push notification first when the harness has one (`PushNotification`), then a **blocking question** (`AskUserQuestion` in Claude Code, `request_user_input` in Codex) in the user's language that stands alone: PR link and title, risk class and why, CI and review state, what merging triggers ("publica em produção"). Options: **Mergear agora (Recomendado)** when the evidence supports it, **Segurar**, **Fechar**. Without a question tool, the escalation is the first line of your final message and the notification is mandatory.

@@ -13,7 +13,8 @@ MERGE = re.compile(r"^\s*(?:\w+=\S*\s+)*(?:command\s+)?gh\s+(?:-R\s+\S+\s+|--rep
 NOT_A_MERGE = re.compile(r"(?:^|\s)(?:--auto|--help|-h|--disable-auto)(?:\s|$)")
 
 REMINDER = (
-    "A PR was just merged. Once any deploy it triggers is green, load the `task-closeout` skill "
+    "A merge command just ran. If the PR is now MERGED (confirm with `gh pr view --json state`; a failed "
+    "or queued merge is not done), then once any deploy it triggers is green, load the `task-closeout` skill "
     "now, in this turn: run its `scripts/delivered_leftovers.py <repo>` and account for the task's "
     "worktrees, branches, temporary artifacts and processes before the final message."
 )
@@ -31,6 +32,18 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2\s*$", re.S | re.M
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 
 
+def failed(event):
+    response = event.get("tool_response")
+    if not isinstance(response, dict):
+        return False
+    if response.get("is_error") or response.get("isError"):
+        return True
+    for key in ("exit_code", "exitCode", "code"):
+        if isinstance(response.get(key), int) and response[key] != 0:
+            return True
+    return False
+
+
 def merged(command):
     command = QUOTED.sub("''", HEREDOC.sub("", command))
     for part in re.split(r"&&|\|\||;|\n", command):
@@ -44,7 +57,7 @@ def main():
         event = json.load(sys.stdin)
     except ValueError:
         return 0
-    if not merged(command_of(event)):
+    if failed(event) or not merged(command_of(event)):
         return 0
     json.dump({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": REMINDER}}, sys.stdout)
     return 0
