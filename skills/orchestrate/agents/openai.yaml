@@ -1,0 +1,4 @@
+interface:
+  display_name: "Orchestrate"
+  short_description: "Run a project as orchestrator: plan, interview, brief worker threads, review, local CI, merge, board"
+  default_prompt: "Use $orchestrate to run this objective as orchestrator: plan the phases, interview me on structural decisions, brief and launch worker threads, then review, verify with the local CI and land each PR."

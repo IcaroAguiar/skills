@@ -47,6 +47,7 @@ Repository instructions define catalogue maintenance. The repository is the cano
 | `design-direction` | Judge or set visual direction without editing code, with a starting house style |
 | `exploratory-qa` | Use a change as a person would before it ships: persona agents find defects and friction, fixes land in the same PR |
 | `merge-gate` | Land or escalate your own PRs by risk so none sits forgotten |
+| `orchestrate` | Run a multi-task objective as orchestrator: phases, structure interviews, worker threads on other models, review, local CI, one-at-a-time merges and a board (lessons adapted from pstack by Lauren Tan, MIT) |
 | `portly` | Manage persistent local dev servers with the Portly macOS app and CLI |
 | `pr-demo-video` | Record a short captioned demo of a change running in the real app |
 | `task-closeout` | Close a task with a reviewable delivery and every workspace artifact accounted for |
