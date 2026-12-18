@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// review-eval: offline evaluation of the T1 fast pre-pass. Past PRs that caused
-// incidents or reverts become cases (base, head, what escaped); known-clean PRs
-// measure noise. Every prompt, model or effort change is scored against them:
-// each case runs review-t0 and review-t1 in a throwaway worktree of its head.
-// Exit 0 = it ran (even with low recall), 1 = every run failed, 2 = usage error.
-
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stateDir } from "./lib/ledger.mjs";
@@ -15,24 +9,23 @@ const scripts = dirname(fileURLToPath(import.meta.url));
 const NEAR_LINES = 10;
 const USAGE = `usage: review-eval add --id <id> --repo <dir> --base <sha> --head <sha>
                         [--expect <file>:<line>:<title>]... [--clean] [--note <text>] [--cases <file>]
-       review-eval run [--cases <file>] [--only <id>,<id>] [--config <name>="<t1 args>"]...
+       review-eval run [--cases <file>] [--only <id>,<id>] [--config <name>="<review-run args>"]...
                        [--json <file>] [--keep]
 
-Scores review-t1 against past PRs. A case is a local clone, the PR's base and head
+Scores review-run against past PRs. A case is a local clone, the PR's base and head
 commits and the problems that escaped review; "expected": [] marks a known-clean PR.
 
   add                      append a validated case (the repo is a git repo, both shas are commits)
     --expect f:l:title     one escaped problem (repeatable); --clean records a PR with none
   run                      review every case under every config, then print the summary
-    --config name="args"   review-t1 arguments for one config, e.g.
-                           sonnet-high="--reviewer sonnet:high" (default: policy, no arguments)
+    --config name="args"   review-run arguments for one config, or --reviewer-cmd 'id=<cmd>'
     --only a,b             run only these case ids
     --json <file>          write the full results
     --keep                 keep the worktrees and print their paths
   --cases <file>           JSONL cases (default: cases.jsonl in the ledger's state directory)
 
 A finding hits an expected item in the same file within ${NEAR_LINES} lines (a spot without a line
-matches the file). Noise is the P1/P2 spots of a clean case that are not pre-existing.`;
+matches the file). Noise is the critical/high/P1/P2 spots of a clean case that are not pre-existing.`;
 
 function usage(message) {
   console.error(`review-eval: ${message}\n\n${USAGE}`);
@@ -62,7 +55,7 @@ function parseArgs(argv) {
     else if (arg === "--config") {
       const spec = value();
       const split = spec.indexOf("=");
-      if (split < 1) usage("--config needs <name>=<t1 args>");
+      if (split < 1) usage("--config needs <name>=<review-run args>");
       options.configs.push({ name: spec.slice(0, split), args: shellWords(spec.slice(split + 1)) });
     } else if (arg === "--expect") options.expect.push(expectation(value()));
     else if (["--id", "--repo", "--base", "--head", "--note"].includes(arg)) options[arg.slice(2)] = value();
@@ -77,15 +70,12 @@ function parseArgs(argv) {
   return options;
 }
 
-// "file:line:title" — the title may hold colons.
 function expectation(text) {
   const match = /^([^:]+):(\d+):(.+)$/.exec(text);
   if (!match) usage(`--expect needs <file>:<line>:<title>, got ${text}`);
   return { file: match[1], line: Number(match[2]), title: match[3] };
 }
 
-// Words split on blanks; single quotes are literal, double quotes allow \" and \\.
-// Nothing is expanded and no shell runs.
 export function shellWords(text) {
   const words = [];
   let word = null;
@@ -149,30 +139,60 @@ function readCases(path, optional = false) {
   });
 }
 
-// ---- running ----------------------------------------------------------------
-
 const node = (script, args, options) => run(process.execPath, [join(scripts, script), ...args], options);
 
-// One review of one case: a worktree at the head, T0 against the base, then T1.
+function extractFindings(text) {
+  const parsed = readJson(() => text);
+  if (parsed && Array.isArray(parsed.findings)) return parsed.findings;
+  const spots = [];
+  for (const line of String(text ?? "").split("\n")) {
+    const match = /\b(critical|high|medium|low|P1|P2|P3)\b[^\n]*?([\w./-]+\.[A-Za-z0-9]+):(\d+)/i.exec(line);
+    if (match) spots.push({ severity: match[1], file: match[2], line: Number(match[3]), preexisting: /pre-?existing|pr[eé]-?existente/i.test(line) });
+  }
+  return spots;
+}
+
+function prepareConfigArgs(args, tmp) {
+  const pass = [];
+  let policyOverride = null;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--reviewer-cmd" && args[index + 1]) {
+      const spec = args[++index];
+      const split = spec.indexOf("=");
+      if (split < 1) usage("--reviewer-cmd needs <id>=<cmd>");
+      const id = spec.slice(0, split);
+      const command = spec.slice(split + 1);
+      policyOverride = join(tmp, "eval-policy.json");
+      writeFileSync(policyOverride, JSON.stringify({
+        version: 1,
+        fronts: [{ name: "eval", match: { any: true }, providers: { [id]: { kind: "command", model: id, command } }, roles: { review: [id] } }],
+      }));
+    } else pass.push(args[index]);
+  }
+  return { pass, policyOverride };
+}
+
 async function review(entry, config, work, keep) {
-  // One worktree per case and config, so --keep can keep them all.
   const tree = join(work, `${entry.id}--${config.name.replace(/[^\w.-]/g, "_")}`);
   const tmp = mkdtempSync(join(work, "tmp-"));
-  // Replayed calls go to their own ledger: they have no triage and would skew the
-  // live acted-on rates, cost and turns that the policy is tuned on.
-  const env = { ...process.env, TMPDIR: tmp, AGENT_REVIEW_STATE: join(stateDir(), "eval") };
+  const { pass, policyOverride } = prepareConfigArgs(config.args, tmp);
+  const env = { ...process.env, TMPDIR: tmp, AGENT_REVIEW_STATE: join(stateDir(), "eval"), ...(policyOverride ? { AGENT_REVIEW_POLICY: policyOverride } : {}) };
   const started = Date.now();
-  const result = { id: entry.id, config: config.name, status: "failed", report: null, error: null };
+  const result = { id: entry.id, config: config.name, status: "failed", report: null, answer: "", error: null };
   try {
     git(entry.repo, ["worktree", "add", "--detach", tree, entry.head]);
     const t0 = await node("review-t0.mjs", ["-C", tree, "--no-checks", "--base", entry.base], { env });
     if (t0.code !== 0) throw new Error(`review-t0 exited ${t0.code}: ${t0.output.trim().split("\n")[0]}`);
-    const reportPath = join(tmp, "t1-eval.json");
-    const t1 = await node("review-t1.mjs", ["-C", tree, "--force", "--json", reportPath, ...config.args], { env, timeoutMs: 3_600_000 });
-    result.report = existsSync(reportPath) ? readJson(() => readFileSync(reportPath, "utf8")) : null;
-    if (!result.report) throw new Error(`review-t1 exited ${t1.code} without a report: ${t1.output.trim().split("\n")[0]}`);
-    result.status = result.report.reviewers.some((reviewer) => reviewer.status === "ok") ? "ok" : "failed";
-    if (result.status === "failed") result.error = "no reviewer answered";
+    const promptPath = join(tmp, "prompt.md");
+    const outPath = join(tmp, "answer.md");
+    const jsonPath = join(tmp, "review-run.json");
+    writeFileSync(promptPath, `Review this diff from ${entry.base} to ${entry.head} and report findings.\n`);
+    const rr = await node("review-run.mjs", ["--role", "review", "-C", tree, "--base", entry.base, "--author-model", "human", "--prompt", promptPath, "--out", outPath, "--json", jsonPath, ...pass], { env, timeoutMs: 3_600_000 });
+    result.report = existsSync(jsonPath) ? readJson(() => readFileSync(jsonPath, "utf8")) : null;
+    result.answer = existsSync(outPath) ? readFileSync(outPath, "utf8") : "";
+    if (!result.report) throw new Error(`review-run exited ${rr.code} without a report: ${rr.output.trim().split("\n")[0]}`);
+    result.status = result.report.status === "ok" ? "ok" : "failed";
+    if (result.status === "failed") result.error = result.report.status;
   } catch (error) {
     result.error = error.message;
   } finally {
@@ -182,20 +202,21 @@ async function review(entry, config, work, keep) {
     rmSync(tmp, { recursive: true, force: true });
   }
   result.durationMs = Date.now() - started;
-  return { ...result, ...score(entry, result.report) };
+  return { ...result, ...score(entry, result.report, result.answer) };
 }
 
-function score(entry, report) {
-  const spots = report?.findings ?? [];
-  const reviewers = report?.reviewers ?? [];
+function score(entry, report, answer) {
+  const spots = extractFindings(answer);
+  const attempts = report?.attempts ?? [];
   const near = (spot, item) => spot.file === item.file && (spot.line == null || item.line == null || Math.abs(spot.line - item.line) <= NEAR_LINES);
+  const serious = (sev) => ["P1", "P2", "critical", "high"].includes(String(sev ?? ""));
   return {
     expected: entry.expected.length,
     hits: entry.expected.filter((item) => spots.some((spot) => near(spot, item))).length,
-    noise: entry.expected.length ? null : spots.filter((spot) => ["P1", "P2"].includes(spot.severity) && !spot.preexisting).length,
-    costUsd: reviewers.reduce((sum, reviewer) => sum + (reviewer.costUsd ?? 0), 0),
-    reviewersOk: reviewers.filter((reviewer) => reviewer.status === "ok").length,
-    reviewersFailed: reviewers.filter((reviewer) => reviewer.status !== "ok").length,
+    noise: entry.expected.length ? null : spots.filter((spot) => serious(spot.severity) && !spot.preexisting).length,
+    costUsd: attempts.reduce((sum, attempt) => sum + (attempt.costUsd ?? 0), 0),
+    reviewersOk: report?.status === "ok" ? 1 : 0,
+    reviewersFailed: report?.status === "ok" ? 0 : 1,
   };
 }
 
@@ -240,7 +261,7 @@ async function runAll(options) {
   }
   const summaries = options.configs.map((config) => summarizeResults(results, config.name));
   printTable(results, summaries);
-  if (options.json) writeReport(options.json, { tool: "review-eval", cases: options.cases, results: results.map(({ report, ...rest }) => rest), summaries });
+  if (options.json) writeReport(options.json, { tool: "review-eval", cases: options.cases, results: results.map(({ report, answer, ...rest }) => rest), summaries });
   return results.every((result) => result.status !== "ok") ? 1 : 0;
 }
 

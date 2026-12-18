@@ -153,7 +153,7 @@ try {
     assert.ok(report.skippedChecks.some((skipped) => skipped.startsWith(`${mutating} `)), `${mutating} must never run\n${report.skippedChecks.join("\n")}`);
   }
   assert.match(blocked.output, /lint: LINT_FAIL found/);
-  assert.deepEqual([report.route.effort, report.route.t1.run, report.route.reasons], ["high", true, []], "generated build/secret.ts does not make the change sensitive");
+  assert.deepEqual([report.route.effort, report.route.compactionRecommended, report.route.reasons], ["high", false, []], "generated build/secret.ts does not make the change sensitive");
   assert.ok(report.head.tree, "the report pins the reviewed working tree");
 
   const sneaky = reviewT0(["--no-tests"], { T0_SNEAKY: "1" });
@@ -206,7 +206,7 @@ try {
   assert.equal(deletion.status, 1, deletion.output);
   assert.equal(deletion.report.checks[0].status, "fail", "a deletion that breaks typecheck blocks");
 
-  // ---- route: deep-review effort and T1 from the paths the diff touches -------
+  // ---- route: deep-review effort from the paths the diff touches -------
   newRepo("route");
   write("README.md", "# route\n");
   commit("base");
@@ -216,16 +216,13 @@ try {
     assert.equal(result.status, 0, result.output);
     return { route: result.report.route, comments: result.report.comments, output: result.output };
   };
-  write("src/tiny.ts", code(3));
-  assert.deepEqual(routed().route.t1, { run: false, why: "under 20 changed lines" });
-  rmSync(join(repo, "src/tiny.ts"));
   write("docs/guide.md", code(30));
   write("src/auth/session.test.ts", code(30));
   const docs = routed().route;
-  assert.deepEqual([docs.effort, docs.t1.run], ["medium", false], "docs and tests only");
+  assert.equal(docs.effort, "medium", "docs and tests only");
   write("src/design/designTokens.ts", code(30));
   const plain = routed().route;
-  assert.deepEqual([plain.effort, plain.t1.run, plain.reasons], ["high", true, []], "design tokens and tests under auth/ are not sensitive code");
+  assert.deepEqual([plain.effort, plain.reasons], ["high", []], "design tokens and tests under auth/ are not sensitive code");
   write("src/billing/InvoiceService.ts", code(5));
   write("src/JWTStrategy.ts", code(5));
   write("db/migrations/001_init.sql", "create table t (id int);\n");
@@ -250,12 +247,14 @@ try {
   write("dist/bundle.js", code(1000));
   write("src/a.ts", code(1200));
   const target = routed();
-  assert.deepEqual([target.route.size, target.route.reviewLines, target.route.reviewFiles], ["medium", 1200, 1], "snapshots and build output do not count");
+  assert.deepEqual([target.route.size, target.route.reviewLines, target.route.reviewFiles, target.route.compactionRecommended], ["medium", 1200, 1, true], "snapshots and build output do not count");
   assert.ok(target.route.changedLines > 3000, "changed lines still count everything");
   assert.match(target.output, /SIZE 1200 reviewable lines in 1 files: over the 1000-line layer target/);
+  assert.match(target.output, /COMPACT advise: run a pre-review simplification pass/);
   write("src/b.ts", code(900));
   const large = routed();
   assert.equal(large.route.size, "large");
+  assert.equal(large.route.compactionRecommended, true);
   assert.match(large.output, /SIZE 2100 reviewable lines in 2 files: over 2000 lines or 60 files\. Split it into a stack/);
   // ---- comments: a diff that documents every declaration gets a COMMENTS line ----
   newRepo("comments");
@@ -368,15 +367,22 @@ try {
   write("src/helper.ts", code(1));
   const withTests = routed();
   assert.equal(testLine(withTests.output), "TESTS observe: unit 5 files (4 new, +15 lines), e2e 3 files (3 new, +9 lines), source +21 lines");
-  assert.deepEqual(reviewT0(["--no-checks"]).report.tests, { unit: { files: 5, created: 4, lines: 15 }, e2e: { files: 3, created: 3, lines: 9 }, sourceLines: 21 });
-  const e2eOnly = (() => {
-    rmSync(join(repo, "src/new.test.ts"));
-    for (const file of ["src/new.spec.tsx", "pkg/test_thing.py", "pkg/thing_test.go", "src/helper.ts"]) rmSync(join(repo, file));
-    sh("git", ["checkout", "--", "src/old.test.ts"]);
-    rmSync(join(repo, "flows"), { recursive: true });
-    rmSync(join(repo, "src/pay.e2e.ts"));
-    return routed().output;
-  })();
+  const testReport = reviewT0(["--no-checks"]).report.tests;
+  assert.deepEqual([testReport.unit.files, testReport.unit.created, testReport.unit.lines, testReport.e2e.files, testReport.e2e.created, testReport.e2e.lines, testReport.sourceLines], [5, 4, 15, 3, 3, 9, 21]);
+  assert.match(testReport.evidenceMarkdown, /### Ephemeral test evidence/);
+  write("src/old.test.ts", "it('removed', () => {});\n");
+  commit("seed unit case");
+  write("src/old.test.ts", "vi.mock('./db');\nit('added one', () => {});\nit.skip('skipped', () => {});\n");
+  const theater = reviewT0(["--no-checks"]);
+  assert.equal(theater.status, 0, theater.output);
+  assert.deepEqual(theater.report.tests.unit.cases, { added: 2, removed: 1, net: 1 });
+  assert.deepEqual([theater.report.tests.unit.mocksAdded, theater.report.tests.unit.skipsAdded], [1, 1]);
+  assert.match(theater.output, /cases \+2\/-1 \(net \+1\)/);
+  assert.match(theater.output, /TESTS alerts: skips\/only added \(\+1 in src\/old\.test\.ts\); mocks\/stubs added \(\+1 in src\/old\.test\.ts\); unit test cases net \+1/);
+  sh("git", ["reset", "-q", "--hard", "HEAD~1"]);
+  write("src/a.ts", code(20));
+  write("e2e/login.spec.ts", code(3));
+  const e2eOnly = routed().output;
   assert.equal(testLine(e2eOnly), "TESTS observe: e2e 1 file (1 new, +3 lines), source +20 lines", "a diff with only an end-to-end file leaves unit out");
   // Test files change neither the verdict nor the exit code.
   write("notes.md", "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\n");

@@ -19,14 +19,13 @@ node <this-skill>/scripts/review-t0.mjs -C <repo> [--base <base-sha>] [--wrap <q
 It checks only what the diff added (secrets, vulnerable dependencies, conflict markers, manifest without lockfile, `rules/`, the repository's `.semgrep/`) and runs typecheck, lint and affected tests. It prints:
 
 - `RESULT`: `BLOCKED` goes back to the author; no reviewer runs on a red T0.
-- `ROUTE`: the reviewer's starting effort, and whether T1 runs.
+- `ROUTE`: the reviewer's starting effort and diff size.
 - `SIZE`: past the layer target or limit, split into a stack or say in the PR why it stays whole (`references/pr-size.md`).
+- `COMPACT advise`: past the layer target or after multi-round implementation, run a short pre-review simplification pass before calling the reviewer (remove dead code and unused imports, collapse single-caller wrappers, simplify over-engineering, stress-test data pipelines with varied inputs).
 - `COMMENTS`: from 5% of added source lines it blocks, and `review-run` refuses too; below that the reviewer flags the needless ones.
-- `TESTS observe`: the unit and end-to-end test files the change adds. It never blocks.
+- `TESTS observe` / `TESTS alerts`: ephemeral test evidence map (unit vs e2e files, net unit test cases `+A/-R`, and deterministic mock/skip theater alerts; `report.tests.evidenceMarkdown` is ready to paste into the PR body or reviewer prompt without committing a static `TESTING.md`). It never blocks.
 
-Hand the reviewer the T0 summary; it confirms or dismisses each warning with a reason. Details and suppression: `references/t0.md`.
-
-When `ROUTE` says `T1 run`, the author runs `scripts/review-t1.mjs` once before the first full review and fixes or dismisses each finding (`references/t1.md`). T1 never approves or blocks.
+Hand the reviewer the T0 summary and ephemeral test evidence; it confirms or dismisses each warning with a reason. For large or risky diffs, also provide 3–5 concrete interrogation invariants (data flow, state transitions, isolation/security guarantees) so the reviewer and operator inspect hot spots directly. Details and suppression: `references/t0.md`.
 
 ## One independent reviewer
 
@@ -44,7 +43,7 @@ node <this-skill>/scripts/review-run.mjs --role review -C <repo> --base <base-sh
 
 When the user names Codex or the policy routes to it, read `references/codex-cli.md` (CLI facts, prompts, fixer flow).
 
-The reviewer receives a `<known_mistakes>` block, built from the front's pattern catalog and the repository's `REVIEW.md` (`references/patterns.md`), and applies `references/review-standards.md`.
+The reviewer receives a `<repo_review_policy>` block built from the repository's `REVIEW.md` at the base commit (up to 4 KB), and applies `references/review-standards.md`.
 
 ## Findings
 

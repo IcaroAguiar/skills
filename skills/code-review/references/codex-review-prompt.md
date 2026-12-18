@@ -19,10 +19,10 @@ Diff fixo: `git diff {{BASE_SHA}}...{{HEAD_SHA}}` ({{N}} commits)
 {{O que a mudança precisa fazer, a decisão de produto que a sustenta, o que está fora do escopo.}}
 
 ## T0 (determinístico, já executado)
-{{Resumo do review-t0: PASS, checks executados e warnings.}} Não reporte de novo o que o T0 ou o tooling do repositório já cobre. Confirme ou descarte cada warning do T0 com um motivo.
+{{Resumo do review-t0: PASS, checks executados, warnings e mapa efêmero de evidências de teste (`TESTS observe` / `TESTS alerts`).}} Não reporte de novo o que o T0 ou o tooling do repositório já cobre. Confirme ou descarte cada warning do T0 com um motivo.
 
-## T1 (pré-revisão rápida, já executada)
-{{Achados do review-t1 que o autor descartou, cada um com o motivo; os aceitos já estão corrigidos neste diff. Se o T1 não rodou, diga por quê (rota do T0 ou nenhum modelo respondeu).}} Reabra qualquer descarte de que discorde, com evidência.
+## Invariantes para interrogação (PRs grandes ou arriscados)
+{{3 a 5 invariantes críticos: fluxo de dados entre módulos alterados, garantias de transição de estado, isolamento/permissões e por que cada novo teste/mock é necessário.}}
 
 ## Contexto verificado pelo autor
 {{Fatos do código fora do diff que o revisor precisaria descobrir (guards, transações, contratos com outros serviços), com arquivo:linha.}}

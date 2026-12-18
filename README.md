@@ -40,7 +40,7 @@ Repository instructions define catalogue maintenance. The repository is the cano
 
 | Skill | Use it to |
 | --- | --- |
-| `code-review` | Gate a finished pull request: deterministic pre-review, a fast pre-pass, then one independent reviewer |
+| `code-review` | Gate a finished pull request: deterministic pre-review (T0 + ephemeral test evidence), optional pre-review compaction, then independent review |
 | `codebase-guardrails` | Keep a codebase healthy when agents write most of the code and tests |
 | `create-verification-skill` | Generate or maintain a repository's verification skill that drives the app the way a user does (adapted from pstack by Lauren Tan, MIT) |
 | `design-canvas` | Approve a screen as images, built on the real product, before the PR; the approved version becomes the PR |

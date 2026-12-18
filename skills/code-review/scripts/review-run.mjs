@@ -18,7 +18,7 @@ const USAGE = `usage: review-run --role review|fix --prompt <file> --out <file> 
                   [--effort <level>] [--author-model <model>] [--front <name>]
                   [--base <ref>] [--resume <call-id> [--fresh-prompt <file> --full-base <ref>]] [--label <text>]
                   [--timeout <seconds>] [--json <file>]
-       review-run --plan --role t1|review|fix [-C <dir>] [--author-model <model>] [--front <name>]
+       review-run --plan --role review|fix [-C <dir>] [--author-model <model>] [--front <name>]
                   (a review plan needs --author-model too)
 
 Calls the first available reviewer or fixer that the review policy
@@ -74,7 +74,7 @@ function parseArgs(argv) {
       process.exit(0);
     } else usage(`unknown argument ${arg}`);
   }
-  const roles = options.plan ? ["t1", "review", "fix"] : ["review", "fix"];
+  const roles = ["review", "fix"];
   if (!roles.includes(options.role)) usage(`--role must be one of ${roles.join(", ")}`);
   if (!options.plan && (!options.prompt || !options.out)) usage("--prompt and --out are required");
   if (options.effort && !/^(low|medium|high|xhigh|max)$/.test(options.effort)) usage("--effort must be low, medium, high, xhigh or max");
@@ -150,10 +150,9 @@ const SHELL_KINDS = new Set(["codex"]);
 
 function plan(front, options, headSha) {
   const cooled = cooldowns();
-  const slots = options.role === "t1" ? (front.roles?.t1 ?? []).map((_, slot) => slot) : [0];
-  const list = slots.map((slot) => candidates(front, options.role, { slot, authorModel: options.authorModel, headSha, cooled }).map(({ id, provider, skip, experiment, arm }) => ({
+  const list = [candidates(front, options.role, { slot: 0, authorModel: options.authorModel, headSha, cooled }).map(({ id, provider, skip, experiment, arm }) => ({
     id, kind: provider.kind, model: provider.model ?? null, effort: provider.effort ?? null, t3: provider.t3 ?? null, available: !skip, reason: skip, experiment, arm,
-  })));
+  }))];
   const nativeFallback = options.role === "review"
     ? nativeReviewFallback(front, { authorModel: options.authorModel, headSha, cooled })
     : null;

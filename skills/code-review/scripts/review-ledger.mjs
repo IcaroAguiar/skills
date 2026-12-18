@@ -8,8 +8,7 @@ import { basename, resolve } from "node:path";
 import { appendEvent, cooldowns, DECISIONS, findCall, ledgerPath, newId, readEvents } from "./lib/ledger.mjs";
 import { readJson } from "./lib/repo.mjs";
 
-const USAGE = `usage: review-ledger triage --t1 <report> --decisions <file|->
-       review-ledger triage --call <call-id> --decisions <file|->
+const USAGE = `usage: review-ledger triage --call <call-id> --decisions <file|->
        review-ledger record --front <name> --role <role> --provider <id> --status <status> [--model <m>]
                             [--effort <e>] [--repo <name>] [--head <sha>] [--duration <s>] [--until <iso>]
                             [--session <id>] [--label <text>] [--turns <n>] [--cost <usd>]
@@ -21,14 +20,12 @@ const USAGE = `usage: review-ledger triage --t1 <report> --decisions <file|->
        review-ledger limits
        review-ledger clear <provider-id> --front <name>
 
-Decisions are a JSON array. For --t1, each item is
-  {"spot": <1-based spot number in the report>, "decision": "...", "reason": "..."}
-For --call (a deep review), each item is one finding:
+Decisions are a JSON array. For --call (a deep review), each item is one finding:
   {"severity": "high", "title": "...", "file": "...", "line": 1, "decision": "...", "reason": "...", "preexisting": false}
 decision is one of: ${[...DECISIONS].join(", ")}. Triage again to correct a decision:
 the newest decision for the same finding replaces the earlier one in stats. A review
 that found nothing is triaged too, with an empty array. untriaged lists the answered
-T1 and review calls (default: last 14 days) nobody triaged yet, and exits 1 when there is one.
+review calls (default: last 14 days) nobody triaged yet, and exits 1 when there is one.
 findings lists triaged findings (default: last 7 days, decision fixed; --decision takes a
 comma list) with their newest decision, to find the ones that keep coming back.
 Ledger: ${ledgerPath()}`;
@@ -65,42 +62,6 @@ function readDecisions(source) {
 }
 
 const SERIOUS = new Set(["P1", "P2", "critical", "high", "important"]);
-
-// Each T1 spot credits every reviewer that reported it, so agreement is visible
-// in the per-reviewer rates.
-function triageT1(options) {
-  const report = readJson(() => readFileSync(resolve(options.t1), "utf8"));
-  if (report?.tool !== "review-t1") usage(`${options.t1} is not a review-t1 report`);
-  const decisions = readDecisions(options.decisions);
-  const reviewers = new Map(report.reviewers.map((reviewer) => [reviewer.name, reviewer]));
-  // Every spot is checked before anything is written, so a bad file records nothing.
-  const spots = decisions.map((item) => {
-    const spot = Number.isInteger(item.spot) ? report.findings[item.spot - 1] : null;
-    if (!spot) usage(`spot ${item.spot} is not in the report (it has ${report.findings.length})`);
-    return spot;
-  });
-  // The lens calls count as triaged only once every spot has a decision.
-  const open = report.findings.length - new Set(decisions.map((item) => item.spot)).size;
-  if (!open) for (const reviewer of report.reviewers) if (reviewer.call) appendEvent({ type: "triaged", call: reviewer.call, repo: report.repo, findings: decisions.length });
-  // Shared by every lens of this report and by a later re-triage of it.
-  const group = report.reviewers.map((reviewer) => reviewer.call).filter(Boolean).sort()[0] ?? newId();
-  let count = 0;
-  for (const [index, item] of decisions.entries()) {
-    const spot = spots[index];
-    for (const finding of spot.items) {
-      const reviewer = reviewers.get(finding.reviewer) ?? {};
-      appendEvent({
-        type: "triage", source: "t1", front: report.front ?? null, repo: report.repo, head: report.head?.sha ?? null,
-        call: reviewer.call ?? null, provider: reviewer.provider ?? finding.reviewer, model: reviewer.resolvedModel ?? reviewer.model ?? null,
-        effort: reviewer.effort ?? null, arm: reviewer.arm, severity: finding.severity, serious: SERIOUS.has(finding.severity), lens: finding.lens,
-        preexisting: Boolean(finding.preexisting), file: spot.file, line: finding.line ?? spot.line ?? null, title: finding.title, agreed: spot.reviewers.length,
-        decision: item.decision, reason: item.reason ?? null, report: group, spot: item.spot, partial: open > 0 || undefined,
-      });
-      count += 1;
-    }
-  }
-  console.log(`review-ledger: ${count} T1 finding decision(s) from ${decisions.length} spot(s) recorded${open ? `; ${open} spot(s) still have none, so untriaged keeps listing this report's calls` : ""}`);
-}
 
 function triageCall(options) {
   const call = findCall(options.call);
@@ -152,9 +113,9 @@ function untriaged(options) {
   const events = readEvents({ since: Date.now() - days * 86_400_000 });
   // A partial T1 triage does not count; triage events from before the triaged marker do.
   const done = new Set(events.filter((event) => event.type === "triaged" || (event.type === "triage" && !event.partial)).map((event) => event.call));
-  const open = events.filter((event) => event.type === "call" && event.status === "ok" && ["t1", "review"].includes(event.role) && !done.has(event.call) && (!options.repo || event.repo === options.repo));
+  const open = events.filter((event) => event.type === "call" && event.status === "ok" && event.role === "review" && !done.has(event.call) && (!options.repo || event.repo === options.repo));
   for (const event of open) console.log(`${event.call}  ${String(event.ts ?? "").slice(0, 16)}  ${event.repo ?? "-"}  ${event.role}  ${event.provider}${event.label ? `  ${event.label}` : ""}`);
-  console.log(`review-ledger: ${open.length} answered call(s) without triage${open.length ? "; triage each with --call (or the T1 report with --t1), [] when it found nothing" : ""}`);
+  console.log(`review-ledger: ${open.length} answered call(s) without triage${open.length ? "; triage each with --call, [] when it found nothing" : ""}`);
   if (open.length) process.exitCode = 1;
 }
 
@@ -286,9 +247,8 @@ if (command === "clear") {
 } else {
   const options = flags(rest);
   if (command === "triage") {
-    if (!options.decisions || Boolean(options.t1) === Boolean(options.call)) usage("triage needs --decisions and one of --t1 or --call");
-    if (options.t1) triageT1(options);
-    else triageCall(options);
+    if (!options.decisions || !options.call) usage("triage needs --decisions and --call");
+    triageCall(options);
   } else if (command === "record") record(options);
   else if (command === "stats") stats(options);
   else if (command === "untriaged") untriaged(options);

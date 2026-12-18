@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commentLevel, commentShare, formatComments } from "./lib/comments.mjs";
 import { collectChanges, defaultReportPath, git, isGenerated, LOCKFILES, readJson, resolveBase, reviewable, run, stopGroups, tail, treeFingerprint, writeReport } from "./lib/repo.mjs";
+import { collectTestEvidence, formatTestAlerts, formatTests } from "./lib/tests-evidence.mjs";
 
 const RULES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../rules");
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
@@ -464,11 +465,6 @@ const SENSITIVE_AREAS = Object.entries({
   money: "billing payment payments invoice invoices checkout wallet wallets ledger ledgers refund refunds payout payouts pricing subscription subscriptions stripe",
 }).map(([area, words]) => [area, new Set(words.split(" "))]);
 const MIGRATION_FILE = /(^|\/)migrations?\/|\.sql$|(^|\/)schema\.prisma$|\.migration\.[cm]?[jt]s$/i;
-const T1_MIN_CHANGED_LINES = 20;
-const UNIT_TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$/;
-const E2E_TEST_FILE = /(^|\/)(e2e|qa|flows|playwright|cypress|maestro)\/|\.e2e\./;
-// The PR size rule (references/pr-size.md): a layer of about 1,000 reviewable lines,
-// and past 2,000 lines or 60 files the change is split into a stack or says why.
 const LARGE_DIFF = { lines: 2000, files: 60 };
 const TARGET_LINES = 1000;
 
@@ -523,26 +519,24 @@ function routeChange(root, base, changed, { addedLines, reviewAdded }) {
     if (MIGRATION_FILE.test(file)) hits.push("migrations");
     for (const area of hits) areas.set(area, [...(areas.get(area) ?? []), file]);
   }
+  const size = reviewLines > LARGE_DIFF.lines || touched.size > LARGE_DIFF.files ? "large" : reviewLines < 50 ? "small" : "medium";
   return {
     effort: !code.length ? "medium" : areas.size ? "xhigh" : "high",
     reasons: [...areas].map(([area, files]) => ({ area, files: files.slice(0, 3), more: Math.max(0, files.length - 3) })),
-    size: reviewLines > LARGE_DIFF.lines || touched.size > LARGE_DIFF.files ? "large" : reviewLines < 50 ? "small" : "medium",
+    size,
     changedLines,
     reviewLines,
     reviewFiles: touched.size,
     codeFiles: code.length,
-    t1: !code.length ? { run: false, why: "docs, tests, styles, locales or assets only" }
-      : changedLines < T1_MIN_CHANGED_LINES ? { run: false, why: `under ${T1_MIN_CHANGED_LINES} changed lines` }
-      : { run: true, why: `${code.length} code file(s), ${changedLines} changed lines` },
+    compactionRecommended: size === "large" || reviewLines > TARGET_LINES,
   };
 }
 
 function formatRoute(route) {
   const reasons = route.reasons.map(({ area, files, more }) => `${area}: ${files.join(", ")}${more ? ` +${more}` : ""}`).join("; ");
-  return `ROUTE deep-review effort ${route.effort}${reasons ? ` (${reasons})` : ""}  T1 ${route.t1.run ? "run" : `skip (${route.t1.why})`}  ${route.size} diff, ${route.changedLines} changed lines`;
+  return `ROUTE deep-review effort ${route.effort}${reasons ? ` (${reasons})` : ""}  ${route.size} diff, ${route.changedLines} changed lines`;
 }
 
-// Advice, never a blocker: the author splits the change or says why it stays whole.
 function formatSize(route) {
   const counted = `${route.reviewLines ?? route.changedLines} reviewable lines in ${route.reviewFiles ?? "?"} files`;
   if (route.size === "large") return `SIZE ${counted}: over ${LARGE_DIFF.lines} lines or ${LARGE_DIFF.files} files. Split it into a stack of layers of about ${TARGET_LINES} lines, or state in the PR's merge-danger section why it stays whole (references/pr-size.md)`;
@@ -550,24 +544,9 @@ function formatSize(route) {
   return null;
 }
 
-// Observes before any limit is decided: it never changes the verdict.
-function testShare(added, created, count) {
-  const share = { unit: { files: 0, created: 0, lines: 0 }, e2e: { files: 0, created: 0, lines: 0 } };
-  for (const file of added.keys()) {
-    if (!reviewable(file)) continue;
-    if (!UNIT_TEST_FILE.test(file) && !/\.e2e\./.test(file)) continue;
-    const kind = E2E_TEST_FILE.test(file) ? "e2e" : "unit";
-    share[kind].files += 1;
-    share[kind].created += created.has(file) ? 1 : 0;
-    share[kind].lines += count(file);
-  }
-  return share;
-}
-
-function formatTests(tests) {
-  const group = (name, { files, created, lines }) => `${name} ${files} file${files === 1 ? "" : "s"} (${created} new, +${lines} lines)`;
-  const found = ["unit", "e2e"].filter((kind) => tests[kind].files).map((kind) => group(kind, tests[kind]));
-  return `TESTS observe: ${found.length ? `${found.join(", ")}, ` : "no test files in this diff, "}source +${tests.sourceLines} lines`;
+function formatCompaction(route) {
+  if (!route?.compactionRecommended) return null;
+  return "COMPACT advise: run a pre-review simplification pass before calling the reviewer (remove dead code/unused imports, collapse single-caller wrappers, simplify over-engineering, stress-test data pipelines)";
 }
 
 // ---- report -----------------------------------------------------------------
@@ -582,7 +561,7 @@ function format(report) {
   for (const check of report.checks) lines.push(`  ${mark[check.status]} ${check.name.padEnd(28)} ${seconds(check.durationMs).padStart(7)}  ${check.command}`);
   for (const skipped of report.skippedChecks) lines.push(`  -    ${skipped}`);
   if (report.skippedFiles.length) lines.push(`  -    ${report.skippedFiles.length} file(s) not scanned or code-rules only; see skippedFiles in the report`);
-  if (report.route) lines.push("", formatRoute(report.route), ...[formatSize(report.route), formatComments(report.comments), report.tests && formatTests(report.tests)].filter(Boolean));
+  if (report.route) lines.push("", formatRoute(report.route), ...[formatSize(report.route), formatCompaction(report.route), formatComments(report.comments), report.tests && formatTests(report.tests), report.tests && formatTestAlerts(report.tests)].filter(Boolean));
   if (report.findings.length) {
     lines.push("", "findings (added lines only):");
     for (const finding of report.findings) {
@@ -691,7 +670,7 @@ async function main() {
       verdict: report.blockers.length ? "BLOCKED" : "PASS",
       route: routeChange(root, base.sha, changed, { addedLines: report.addedLines, reviewAdded }),
       comments,
-      tests: { ...testShare(added, created, addedCount), sourceLines: comments.sourceLines },
+      tests: collectTestEvidence(root, base.sha, { added, changed, renamed, created }, { addedCount, sourceLines: comments.sourceLines, checks }),
       durationMs: Date.now() - started,
       steps: steps.map(({ findings: stepFindings, ...step }) => ({ ...step, findings: stepFindings.length })),
       checkSource: discovered.source,
