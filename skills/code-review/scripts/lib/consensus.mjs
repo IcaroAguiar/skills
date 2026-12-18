@@ -106,8 +106,10 @@ export function mergeConsensus(reviews, { nearLines = 10 } = {}) {
 
   for (const review of reviews) {
     const { findings, verdict, unparsed } = extractFindings(review.text, review.provider);
-    if (unparsed) unparsedReviewers.push({ provider: review.provider, verdict });
-    if (unparsed && verdict === "REQUEST_CHANGES") blockingVerdicts.push(review.provider);
+    const hasSeriousFinding = findings.some((item) => !item.preexisting && item.rank >= 2);
+    const unresolvedBlockingVerdict = verdict === "REQUEST_CHANGES" && !hasSeriousFinding;
+    if (unparsed || unresolvedBlockingVerdict) unparsedReviewers.push({ provider: review.provider, verdict });
+    if (unresolvedBlockingVerdict) blockingVerdicts.push(review.provider);
     for (const finding of findings) {
       const match = groups.find((group) =>
         group.file === finding.file &&

@@ -755,17 +755,17 @@ try {
   assert.equal(voted.result.consensus.sameFamily, false);
   assert.equal(callEvents().length, 2, "both parallel reviewer calls land in the ledger");
   assert.match(readFileSync(outFile, "utf8"), /Blocking findings.*: 1/);
-  // Unparsed free-text REQUEST_CHANGES fails closed instead of reporting 0 blockers.
+  // Unparsed or empty-serious REQUEST_CHANGES fails closed instead of reporting 0 blockers.
   reset({
     answers: {
-      "m-claude": "Há um problema grave na autenticação sem caminho explícito.\nVeredito: REQUEST_CHANGES\n",
+      "m-claude": JSON.stringify({ verdict: "REQUEST_CHANGES", findings: [] }),
       "m-codex": "Sem achados bloqueantes.\nVeredito: APPROVE\n",
     },
   });
   const failClosed = rr(["--consensus"]);
   assert.equal(failClosed.status, 0, failClosed.output);
   assert.equal(failClosed.result.consensus.unparsedReviewers.length, 1);
-  assert.ok(failClosed.result.consensus.blockingCount >= 1, "unparsed REQUEST_CHANGES must fail closed");
+  assert.ok(failClosed.result.consensus.blockingCount >= 1, "REQUEST_CHANGES without parsed serious findings must fail closed");
   // Degraded fallback: when only 1 independent candidate answers, serious findings (incl. multi-line PT) still block.
   reset({ "m-codex": "limit", answers: { "m-claude": "### 1. ALTA\nLocal: `src/pay.ts:12` falta guarda\nREQUEST_CHANGES\n" } });
   const degraded = rr(["--consensus"]);
