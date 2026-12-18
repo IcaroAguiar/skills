@@ -255,7 +255,12 @@ try {
   const large = routed();
   assert.equal(large.route.size, "large");
   assert.equal(large.route.compactionRecommended, true);
+  assert.equal(large.route.consensusRecommended, false, "non-sensitive large diff does not recommend consensus");
   assert.match(large.output, /SIZE 2100 reviewable lines in 2 files: over 2000 lines or 60 files\. Split it into a stack/);
+  write("src/billing/charge.ts", code(10));
+  const largeSensitive = routed();
+  assert.equal(largeSensitive.route.consensusRecommended, true, "large sensitive diff recommends consensus");
+  assert.match(largeSensitive.output, /CONSENSUS advise:/);
   // ---- comments: a diff that documents every declaration gets a COMMENTS line ----
   newRepo("comments");
   write("README.md", "# comments\n");

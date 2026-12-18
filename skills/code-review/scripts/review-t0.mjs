@@ -520,6 +520,7 @@ function routeChange(root, base, changed, { addedLines, reviewAdded }) {
     for (const area of hits) areas.set(area, [...(areas.get(area) ?? []), file]);
   }
   const size = reviewLines > LARGE_DIFF.lines || touched.size > LARGE_DIFF.files ? "large" : reviewLines < 50 ? "small" : "medium";
+  const overTarget = size === "large" || reviewLines > TARGET_LINES;
   return {
     effort: !code.length ? "medium" : areas.size ? "xhigh" : "high",
     reasons: [...areas].map(([area, files]) => ({ area, files: files.slice(0, 3), more: Math.max(0, files.length - 3) })),
@@ -528,7 +529,8 @@ function routeChange(root, base, changed, { addedLines, reviewAdded }) {
     reviewLines,
     reviewFiles: touched.size,
     codeFiles: code.length,
-    compactionRecommended: size === "large" || reviewLines > TARGET_LINES,
+    compactionRecommended: overTarget,
+    consensusRecommended: overTarget && areas.size > 0,
   };
 }
 
@@ -549,6 +551,11 @@ function formatCompaction(route) {
   return "COMPACT advise: run a pre-review simplification pass before calling the reviewer (remove dead code/unused imports, collapse single-caller wrappers, simplify over-engineering, stress-test data pipelines)";
 }
 
+function formatConsensus(route) {
+  if (!route?.consensusRecommended) return null;
+  return "CONSENSUS advise: diff touches sensitive area(s) and exceeds layer target; run review-run --consensus so severity voting filters single-reviewer noise";
+}
+
 // ---- report -----------------------------------------------------------------
 
 function format(report) {
@@ -561,7 +568,7 @@ function format(report) {
   for (const check of report.checks) lines.push(`  ${mark[check.status]} ${check.name.padEnd(28)} ${seconds(check.durationMs).padStart(7)}  ${check.command}`);
   for (const skipped of report.skippedChecks) lines.push(`  -    ${skipped}`);
   if (report.skippedFiles.length) lines.push(`  -    ${report.skippedFiles.length} file(s) not scanned or code-rules only; see skippedFiles in the report`);
-  if (report.route) lines.push("", formatRoute(report.route), ...[formatSize(report.route), formatCompaction(report.route), formatComments(report.comments), report.tests && formatTests(report.tests), report.tests && formatTestAlerts(report.tests)].filter(Boolean));
+  if (report.route) lines.push("", formatRoute(report.route), ...[formatSize(report.route), formatCompaction(report.route), formatConsensus(report.route), formatComments(report.comments), report.tests && formatTests(report.tests), report.tests && formatTestAlerts(report.tests)].filter(Boolean));
   if (report.findings.length) {
     lines.push("", "findings (added lines only):");
     for (const finding of report.findings) {

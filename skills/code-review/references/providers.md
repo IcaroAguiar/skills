@@ -12,7 +12,7 @@ questions the same way everywhere:
   happened to each finding.
 
 ```bash
-node scripts/review-run.mjs --role review -C <repo> --base <base-sha> --author-model <model|human> --prompt p.md --out r.md [--effort high]
+node scripts/review-run.mjs --role review -C <repo> --base <base-sha> --author-model <model|human> --prompt p.md --out r.md [--effort high] [--consensus]
 node scripts/review-run.mjs --role review -C <repo> --base <old-head> --author-model <model|human> --prompt delta.md --out d.md --resume <call> --fresh-prompt full.md --full-base <base-sha>
 node scripts/review-run.mjs --role fix    -C <repo> --prompt fix.md --out f.md
 node scripts/review-run.mjs --plan --role review -C <repo> --author-model <model|human>   # candidates, calls nothing
@@ -57,7 +57,6 @@ scoped to that CLI's path) and `review-run` refuses to run.
         "haiku":      { "kind": "claude", "bin": "/abs/work-claude", "model": "claude-haiku-5-5" }
       },
       "roles": {
-        "t1":     [[{ "split": ["sonnet-med", "sonnet"] }], ["haiku"]],
         "review": ["codex-main", "sonnet"],
         "fix":    ["codex-main", "sonnet"]
       }
@@ -94,11 +93,11 @@ scoped to that CLI's path) and `review-run` refuses to run.
 
 | Kind | Roles | How it runs |
 | --- | --- | --- |
-| `claude` | t1, review, fix | `claude -p --output-format json`, no MCP, every unapproved permission denied. t1 and review: `Read,Grep,Glob` only, with no shell and not even git, because prefix rules cannot stop `git diff --output=<file>` from writing. Pass `--base`, and the diff comes in the prompt. The review session is kept for deltas. fix: `acceptEdits` plus `allowedTools`. |
-| `codex` | t1, review, fix | `codex exec --json`, sandbox `read-only` (t1 ephemeral) or `workspace-write` for fix; deltas use `exec resume`. The sandbox, not the prompt, keeps a reviewer read-only. |
-| `cursor` | t1, review | `cursor-agent -p --output-format json --mode ask --sandbox enabled --trust`, prompt on argv. Ask mode never edits, so it does not fix; it has no shell for review either, so pass `--base`. Its effort goes in the model id (`claude-sonnet-5-5[effort=high]`), which independence reads as the plain model. Outside T3 the CLI needs one `cursor-agent login`; until then each call is `auth` and falls back. Inside T3, set `t3` to the `cursor` instance. |
-| `agy` | t1 | `agy -p --sandbox`, prompt on argv. Headless agy denies every command, so it reviews only what the prompt carries (T1 sends the changed files). |
-| `command` | t1, review | `sh -c`, prompt on stdin, answer on stdout. Make it read-only yourself. As a reviewer it needs `model`, so independence can compare it. |
+| `claude` | review, fix | `claude -p --output-format json`, no MCP, every unapproved permission denied. review: `Read,Grep,Glob` only, with no shell and not even git, because prefix rules cannot stop `git diff --output=<file>` from writing. Pass `--base`, and the diff comes in the prompt. The review session is kept for deltas. fix: `acceptEdits` plus `allowedTools`. |
+| `codex` | review, fix | `codex exec --json`, sandbox `read-only` or `workspace-write` for fix; deltas use `exec resume`. The sandbox, not the prompt, keeps a reviewer read-only. |
+| `cursor` | review | `cursor-agent -p --output-format json --mode ask --sandbox enabled --trust`, prompt on argv. Ask mode never edits, so it does not fix; it has no shell for review either, so pass `--base`. Its effort goes in the model id (`claude-sonnet-5-5[effort=high]`), which independence reads as the plain model. Outside T3 the CLI needs one `cursor-agent login`; until then each call is `auth` and falls back. Inside T3, set `t3` to the `cursor` instance. |
+| `agy` | review | `agy -p --sandbox`, prompt on argv. Headless agy denies every command, so pass `--base` and it reviews only what the prompt carries. |
+| `command` | review | `sh -c`, prompt on stdin, answer on stdout. Make it read-only yourself. As a reviewer it needs `model`, so independence can compare it. |
 
 ## Fallback
 
@@ -152,6 +151,8 @@ start when comments are 5% or more of the added source lines
 ([t0.md](t0.md), Route). A review
 refuses to start without `--author-model` (`human` for a person's change):
 otherwise the first fallback could land on the author's model.
+
+**Consensus (risk-gated).** Pass `--consensus` only when T0 prints `CONSENSUS advise` (large diff touching sensitive areas) or when explicitly requested. `review-run` dispatches two distinct independent candidates from the same front in parallel (preferring distinct model families), logs both calls in the ledger, and merges findings by severity voting so only agreed `critical`/`high` findings block. When only one candidate can answer, it degrades cleanly to single-reviewer mode and keeps the standard blocking bar.
 
 **Deltas.** `--resume <call>` continues that call's session on the same provider,
 for the same role, and only while that provider is still a candidate for the role

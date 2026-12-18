@@ -22,6 +22,7 @@ It checks only what the diff added (secrets, vulnerable dependencies, conflict m
 - `ROUTE`: the reviewer's starting effort and diff size.
 - `SIZE`: past the layer target or limit, split into a stack or say in the PR why it stays whole (`references/pr-size.md`).
 - `COMPACT advise`: past the layer target or after multi-round implementation, run a short pre-review simplification pass before calling the reviewer (remove dead code and unused imports, collapse single-caller wrappers, simplify over-engineering, stress-test data pipelines with varied inputs).
+- `CONSENSUS advise`: when a diff both touches a sensitive area and exceeds the layer target, escalate to `review-run.mjs --consensus` so two independent reviewers on the owning account vote on severity and filter single-reviewer noise. Routine PRs stay on one reviewer.
 - `COMMENTS`: from 5% of added source lines it blocks, and `review-run` refuses too; below that the reviewer flags the needless ones.
 - `TESTS observe` / `TESTS alerts`: ephemeral test evidence map (unit vs e2e files, net unit test cases `+A/-R`, and deterministic mock/skip theater alerts; `report.tests.evidenceMarkdown` is ready to paste into the PR body or reviewer prompt without committing a static `TESTING.md`). It never blocks.
 
@@ -38,6 +39,8 @@ Route every reviewer and fixer through `review-run.mjs`, so every harness picks,
 ```bash
 node <this-skill>/scripts/review-run.mjs --role review -C <repo> --base <base-sha> --prompt <file> --out <file> --author-model <author's model>
 ```
+
+Pass `--consensus` only when `CONSENSUS advise` fires (large diff crossing a sensitive area) or when explicitly requested: it dispatches two distinct independent candidates on the same owning account in parallel and marks only agreed critical/high findings as blocking.
 
 `--plan` shows the candidates and exposes `nativeFallback`: when the peers are limited, use a fresh native subagent on the owning account, even with the author's model. Stop for availability only when neither can run.
 

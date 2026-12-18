@@ -10,8 +10,8 @@ Run `ui_audit.mjs` with the 3-viewport preset (`phone 390x844`, `tablet 768x1024
 node <skill-dir>/scripts/ui_audit.mjs \
   --url <url> \
   --preset 3up \
-  --crop-dir /tmp/ui-audit/<slug> \
-  --out /tmp/ui-audit/<slug>/report.json
+  --crop-dir <task-scratch-dir>/ui-audit \
+  --out <task-scratch-dir>/ui-audit/report.json
 ```
 
 Use `--preset full` when checking ultrawide dead space (`2560x1080`, `1920x1080`). Layer 1 finishes in seconds with zero worker overhead and checks page/container overflow, sibling overlap, header wrap/overload, clipped text, WCAG AA contrast, control row alignment, and mobile input ergonomics.
