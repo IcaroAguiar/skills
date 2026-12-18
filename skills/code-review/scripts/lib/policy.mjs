@@ -239,9 +239,10 @@ export function diffSize(route) {
 //
 // `unfit(provider, resuming)` returns a reason to skip a provider for this call
 // (for example a prompt it cannot read whole), or null.
-export async function dispatch({ front, role, slot = 0, prompt, root, effort = null, authorModel = null, headSha = "", timeoutMs, label = null, resume = null, size = null, comments = null, resumeComments = null, unfit = () => null, onAttempt = () => {} }) {
+export async function dispatch({ front, role, slot = 0, prompt, root, effort = null, authorModel = null, headSha = "", timeoutMs, label = null, resume = null, size = null, comments = null, resumeComments = null, onlyProviders = null, unfit = () => null, onAttempt = () => {} }) {
   const cooled = cooldowns();
   let list = candidates(front, role, { slot, authorModel, headSha, cooled });
+  if (onlyProviders) list = list.filter((candidate) => onlyProviders.has(candidate.id));
   if (resume) {
     // The session's provider must still be a candidate for this role and still
     // independent from the author; otherwise only a fresh reviewer may answer.

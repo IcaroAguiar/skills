@@ -13,7 +13,7 @@ export const ROLES = new Set(["t1", "review", "fix"]);
 // agy cannot read files headless (every command is denied), so it only reviews
 // what the prompt carries; a command provider's access is whatever it has.
 // cursor runs in ask mode, which never edits, so it reviews but does not fix.
-export const KIND_ROLES = { claude: ["t1", "review", "fix"], codex: ["t1", "review", "fix"], cursor: ["t1", "review"], agy: ["t1"], command: ["t1", "review"] };
+export const KIND_ROLES = { claude: ["t1", "review", "fix"], codex: ["t1", "review", "fix"], cursor: ["t1", "review"], agy: ["t1", "review"], command: ["t1", "review"] };
 // Kinds whose CLI takes an effort flag. A Cursor model carries its effort in the
 // id (`claude-sonnet-5-5[effort=high]`), and a command provider has none.
 export function takesEffort(kind) {

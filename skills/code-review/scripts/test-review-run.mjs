@@ -41,7 +41,7 @@ if (mode === "transient-once") {
   mode = fs.existsSync(marker) ? "ok" : "transient";
   fs.writeFileSync(marker, "");
 }
-const answer = control.answer ?? "answer from " + name + "/" + model;
+const answer = (control.answers && control.answers[model]) ?? control.answer ?? "answer from " + name + "/" + model;
 const fakeCredential = ["FAKE", "CREDENTIAL", "0000", "0000"].join("-");
 const epoch = Math.floor(Date.now() / 1000) + (control.resetIn ?? 3600);
 const failures = {
@@ -192,7 +192,7 @@ try {
   };
   invalid({ c: { kind: "claude", bin: "claude", model: "m-ok" } }, { review: ["c"] }, /bin must be an absolute path/);
   invalid({ c: claude("m-ok") }, { review: ["ghost"] }, /unknown provider ghost/);
-  invalid({ a: { kind: "agy", bin: join(bin, "agy"), model: "x" } }, { review: ["a"] }, /agy provider a cannot take this role/);
+  invalid({ a: { kind: "agy", bin: join(bin, "agy"), model: "x" } }, { fix: ["a"] }, /agy provider a cannot take this role/);
   invalid({ c: claude("m-ok") }, { judge: ["c"] }, /unknown role judge/);
   rmSync(env.AGENT_REVIEW_POLICY);
   const missing = rr();
@@ -717,6 +717,44 @@ try {
   assert.equal(baseless.status, 2, baseless.output);
   assert.match(baseless.output, /pass --base so the comment count can run/);
   assert.equal(calls().length, 0, "without a base nothing is sent");
+
+  // ---- 14. consensus mode: 2 parallel reviewers with severity voting and single-reviewer fallback ----
+  newRepo("consensus-repo");
+  chain({ "claude-a": claude("m-claude"), "codex-b": codex("m-codex") }, ["claude-a", "codex-b"]);
+  reset({
+    answers: {
+      "m-claude": JSON.stringify({
+        findings: [
+          { severity: "high", file: "src/pay.ts", line: 12, title: "missing idempotency guard" },
+          { severity: "high", file: "src/other.ts", line: 40, title: "only reviewer A flagged this" },
+        ],
+      }),
+      "m-codex": JSON.stringify({
+        findings: [
+          { severity: "critical", file: "src/pay.ts", line: 15, title: "duplicate charge without idempotency key" },
+        ],
+      }),
+    },
+  });
+  const voted = rr(["--consensus"]);
+  assert.equal(voted.status, 0, voted.output);
+  assert.equal(voted.result.mode, "consensus");
+  assert.equal(voted.result.reviewers.length, 2);
+  assert.equal(voted.result.consensus.blockingCount, 1, "only agreed critical/high finding blocks");
+  assert.equal(voted.result.consensus.agreed.length, 1);
+  assert.equal(voted.result.consensus.agreed[0].severity, "critical");
+  assert.equal(voted.result.consensus.singleReviewer.length, 1);
+  assert.equal(voted.result.consensus.degraded, false);
+  assert.equal(callEvents().length, 2, "both parallel reviewer calls land in the ledger");
+  assert.match(readFileSync(outFile, "utf8"), /Blocking findings.*: 1/);
+  // Degraded fallback: when only 1 independent candidate answers, serious findings still block.
+  reset({ "m-codex": "limit", answers: { "m-claude": "- [high] src/pay.ts:12 missing guard\n" } });
+  const degraded = rr(["--consensus"]);
+  assert.equal(degraded.status, 0, degraded.output);
+  assert.equal(degraded.result.consensus.degraded, true);
+  assert.equal(degraded.result.consensus.blockingCount, 1, "degraded single-reviewer fallback preserves blocking bar");
+  assert.match(degraded.output, /single-reviewer fallback/);
+  assert.equal(rr(["--consensus"], { role: "fix" }).status, 2, "--consensus is review-only");
 
   console.log("PASS review-run contract");
 } finally {
