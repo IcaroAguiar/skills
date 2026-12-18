@@ -17,24 +17,46 @@
  */
 
 import { createRequire } from "node:module"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import path from "node:path"
+
+const PRESETS = {
+  "3up": "390x844,768x1024,1440x900",
+  full: "2560x1080,1920x1080,1440x900,1024x800,390x844",
+}
+
+const USAGE =
+  "Usage: ui_audit.mjs --url <url> [--preset 3up|full] [--viewports WxH,...] [--action-file <file>] [--crop-dir <dir>] [--out <file>] [--playwright-from <dir>] [--padding-tolerance <px>] [--no-contrast]"
 
 function parseArgs(argv) {
   const args = {
     url: "",
-    viewports: "2560x1080,1920x1080,1440x900,1024x800,390x844",
+    preset: "",
+    viewports: PRESETS.full,
     actionFile: "",
     cropDir: "",
+    outFile: "",
+    playwrightFrom: "",
     paddingTolerancePx: 2,
     checkContrast: true,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     const next = argv[i + 1]
-    if (flag === "--url" && next) {
+    if (flag === "-h" || flag === "--help") {
+      console.log(USAGE)
+      process.exit(0)
+    } else if (flag === "--url" && next) {
       args.url = next
+      i += 1
+    } else if (flag === "--preset" && next) {
+      if (!PRESETS[next]) {
+        console.error(`Unknown preset: ${next}. Expected one of: ${Object.keys(PRESETS).join(", ")}`)
+        process.exit(2)
+      }
+      args.preset = next
+      args.viewports = PRESETS[next]
       i += 1
     } else if (flag === "--viewports" && next) {
       args.viewports = next
@@ -45,28 +67,35 @@ function parseArgs(argv) {
     } else if ((flag === "--crop-dir" || flag === "--screenshot-dir") && next) {
       args.cropDir = next
       i += 1
+    } else if ((flag === "--out" || flag === "--json") && next) {
+      args.outFile = next
+      i += 1
+    } else if (flag === "--playwright-from" && next) {
+      args.playwrightFrom = next
+      i += 1
     } else if (flag === "--padding-tolerance" && next) {
       args.paddingTolerancePx = Number(next)
       i += 1
     } else if (flag === "--no-contrast") {
       args.checkContrast = false
+    } else {
+      console.error(`Unknown or incomplete argument: ${flag}\n${USAGE}`)
+      process.exit(2)
     }
   }
   if (!args.url) {
-    console.error(
-      "Usage: ui_audit.mjs --url <url> [--viewports 2560x1080,1920x1080,1440x900,1024x800,390x844] [--action-file <file>] [--crop-dir <dir>]",
-    )
+    console.error(USAGE)
     process.exit(2)
   }
   return args
 }
 
-function loadPlaywright() {
-  const req = createRequire(path.join(process.cwd(), "package.json"))
+function loadPlaywright(fromDir) {
+  const baseDir = fromDir ? path.resolve(fromDir) : process.cwd()
+  const req = createRequire(path.join(baseDir, "package.json"))
   try {
     return req("playwright")
   } catch {
-    // Repositories that only install the test runner still ship the same `chromium` export.
     return req("@playwright/test")
   }
 }
@@ -639,11 +668,35 @@ async function captureCrops(page, cropDir, label) {
   return saved
 }
 
+function summarizeResults(results) {
+  const byKind = {}
+  let totalViolations = 0
+  let passed = 0
+  for (const entry of results) {
+    if (entry.ok) passed += 1
+    for (const violation of entry.violations) {
+      totalViolations += 1
+      byKind[violation.kind] = (byKind[violation.kind] ?? 0) + 1
+    }
+  }
+  return {
+    viewports: results.length,
+    passed,
+    failed: results.length - passed,
+    totalViolations,
+    byKind,
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const { chromium } = loadPlaywright()
+  const { chromium } = loadPlaywright(args.playwrightFrom)
   const viewports = args.viewports.split(",").map((spec) => {
     const [w, h] = spec.trim().split("x").map(Number)
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+      console.error(`Invalid viewport: ${spec}`)
+      process.exit(2)
+    }
     return { width: w, height: h, label: `${w}x${h}` }
   })
 
@@ -653,11 +706,16 @@ async function main() {
     actionFn = mod.default ?? mod.setup ?? null
   }
 
-  // Bundled Chromium is often not installed on this machine; fall back to the system Chrome.
   const browser = await chromium.launch().catch(() =>
     chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }),
   )
-  const report = { url: args.url, ok: true, results: [] }
+  const report = {
+    url: args.url,
+    ...(args.preset ? { preset: args.preset } : {}),
+    ok: true,
+    summary: null,
+    results: [],
+  }
 
   try {
     for (const vp of viewports) {
@@ -675,7 +733,13 @@ async function main() {
     await browser.close()
   }
 
-  console.log(JSON.stringify(report, null, 2))
+  report.summary = summarizeResults(report.results)
+  const serialized = JSON.stringify(report, null, 2)
+  if (args.outFile) {
+    mkdirSync(path.dirname(path.resolve(args.outFile)), { recursive: true })
+    writeFileSync(args.outFile, `${serialized}\n`)
+  }
+  console.log(serialized)
   process.exit(report.ok ? 0 : 1)
 }
 
