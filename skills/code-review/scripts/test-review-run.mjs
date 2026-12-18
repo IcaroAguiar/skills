@@ -595,59 +595,6 @@ try {
   repo = linked;
   assert.equal(plan().plan?.front, "owned", "the worktree resolves through its main checkout");
 
-  // ---- 11. T1 integration: lenses from the policy front -------------------------------------------------
-  newRepo("t1repo");
-  sh("git", ["checkout", "-q", "-b", "feature"]);
-  write("src/feature.ts", Array.from({ length: 30 }, (_, index) => `export const value${index} = ${index};\n`).join(""));
-  sh("git", ["add", "-A"]);
-  sh("git", ["commit", "-q", "--no-verify", "-m", "feat: add feature"]);
-  setPolicy(front("main", { "c-limited": claude("c-limited"), "c-ok": claude("c-ok"), "c2-ok": claude("c2-ok") }, { t1: [["c-limited", "c-ok"], ["c2-ok"]] }));
-  const finding = { severity: "P2", lens: "CORRECTNESS", file: "src/feature.ts", line: 3, title: "t", why: "w", preexisting: true };
-  reset({ "c-limited": "limit", answer: JSON.stringify({ findings: [finding] }) });
-  const t0 = node("review-t0.mjs", ["-C", repo, "--no-checks"]);
-  assert.equal(t0.status, 0, t0.output);
-  const t1Json = join(workspace, "t1.json");
-  const t1 = node("review-t1.mjs", ["-C", repo, "--json", t1Json]);
-  assert.equal(t1.status, 0, t1.output);
-  const report = JSON.parse(readFileSync(t1Json, "utf8"));
-  assert.equal(report.front, "main");
-  assert.deepEqual(report.reviewers.map((reviewer) => [reviewer.name, reviewer.status, reviewer.fallbacks.map((f) => `${f.provider}:${f.status}`)]), [["c-ok", "ok", ["c-limited:limit"]], ["c2-ok", "ok", []]]);
-  assert.match(report.reviewers[0].fallbacks[0].until, /^\d{4}-/);
-  assert.equal(report.costUsd, 0.025, "every attempt's cost is summed, the failed one included");
-  assert.equal(report.reviewers[0].costUsd, 0.015, "a lens counts its failed attempts' cost");
-  assert.equal(report.findings.length, 1, "both lenses found the same spot");
-  assert.deepEqual([report.findings[0].preexisting, report.findings[0].reviewers], [true, ["c-ok", "c2-ok"]]);
-  assert.equal(invoked("c-limited").length, 1);
-  assert.ok(invoked("c-ok")[0].stdin.includes("<changed_files"), "the prompt carries the changed files");
-  assert.deepEqual(invoked("c-ok")[0].argv.slice(0, 4), ["-p", "--output-format", "json", "--strict-mcp-config"]);
-  assert.equal(callEvents().filter((call) => call.role === "t1").length, 3);
-  const t1Decisions = join(workspace, "t1-decisions.json");
-  writeFileSync(t1Decisions, JSON.stringify([{ spot: 1, decision: "irrelevant", reason: "old code" }]));
-  const t1Triage = ledgerCli("triage", "--t1", t1Json, "--decisions", t1Decisions);
-  assert.equal(t1Triage.status, 0, t1Triage.output);
-  assert.match(t1Triage.stdout, /2 T1 finding decision\(s\) from 1 spot\(s\)/);
-  assert.deepEqual(events().filter((event) => event.type === "triage").map((event) => [event.source, event.provider, event.preexisting]), [["t1", "c-ok", true], ["t1", "c2-ok", true]]);
-  const t1Finding = JSON.parse(ledgerCli("findings", "--decision", "irrelevant", "--json").stdout);
-  assert.deepEqual(t1Finding.map((item) => [item.source, item.provider]), [["t1", "c-ok"], ["t1", "c2-ok"]], "each lens's report stays, with its own severity and title");
-  assert.ok(t1Finding[0].group && t1Finding[0].group === t1Finding[1].group, "lenses on the same spot share a group");
-  writeFileSync(t1Decisions, JSON.stringify([{ spot: 9, decision: "fixed" }]));
-  assert.equal(ledgerCli("triage", "--t1", t1Json, "--decisions", t1Decisions).status, 2, "an unknown spot is a usage error");
-  assert.equal(ledgerCli("untriaged").status, 0, "a T1 triage of every spot covers every lens's call");
-  // Two spots, both lenses on each, calls in the ledger: deciding one spot leaves both calls open.
-  const lensCall = (provider) => ledgerCli("record", "--front", "main", "--role", "t1", "--provider", provider, "--status", "ok").stdout.match(/call (\w+) recorded/)[1];
-  const lensCalls = report.reviewers.map((reviewer) => lensCall(reviewer.provider));
-  const partialJson = join(workspace, "t1-partial.json");
-  writeFileSync(partialJson, JSON.stringify({ ...report, findings: [...report.findings, { ...report.findings[0], line: 30 }], reviewers: report.reviewers.map((reviewer, index) => ({ ...reviewer, call: lensCalls[index] })) }));
-  writeFileSync(t1Decisions, JSON.stringify([{ spot: 1, decision: "fixed" }]));
-  const partial = ledgerCli("triage", "--t1", partialJson, "--decisions", t1Decisions);
-  assert.match(partial.stdout, /1 spot\(s\) still have none/);
-  const stillOpen = ledgerCli("untriaged");
-  assert.equal(stillOpen.status, 1, "a partial T1 triage leaves its calls open");
-  for (const call of lensCalls) assert.match(stillOpen.stdout, new RegExp(call));
-  writeFileSync(t1Decisions, JSON.stringify([{ spot: 1, decision: "fixed" }, { spot: 2, decision: "wrong", reason: "dup" }]));
-  assert.equal(ledgerCli("triage", "--t1", partialJson, "--decisions", t1Decisions).status, 0);
-  assert.equal(ledgerCli("untriaged").status, 0, "every spot decided closes both calls");
-
   // ---- 12. prompt scan: gitleaks clears every prompt before any provider sees it -------------
   chain({ a: claude("m-ok"), b: cursor("cur-ok") }, ["a", "b"]);
   reset();
@@ -739,32 +686,29 @@ try {
   assert.match(fellBack.output, /FRESH/);
   assert.match(invoked("m-other")[0].stdin, /<comment_count>\nCOMMENTS 12 new comment lines/, "the fresh prompt carries the full range's count");
   assert.deepEqual(callEvents().at(-1).comments, { lines: 12, removed: 0, sourceLines: 384 }, "and so does its ledger event");
-  // ---- 13. known mistakes: the front's catalog reaches the deep reviewer, not the fixer -------------
+  // ---- 13. repo review policy: REVIEW.md from base reaches the deep reviewer, not the fixer -------------
   newRepo("known-run");
   write("REVIEW.md", "RUN-REVIEW-MD-MARKER\n");
   commitAll("docs: review notes");
   chain({ "claude-ok": claude("m-ok") }, ["claude-ok"], { fix: ["claude-ok"] });
   reset({ "m-ok": "ok" });
-  mkdirSync(join(state, "patterns"), { recursive: true });
-  writeFileSync(join(state, "patterns", "main.md"), "## retry-unbounded: retry without a budget\n- seen: 2026-11-01 known-run src/private/SEEN-PATH.ts:9\n- check: pitfall known-run: AGENTS.md\n\n## elsewhere: OTHER-FRONT-REPO\n- seen: 2026-11-01 front-elsewhere x.ts:1\n- check: candidate\n");
   const reviewed2 = rr();
   assert.equal(reviewed2.status, 0, reviewed2.output);
   const sentPrompt = calls().at(-1).stdin;
-  assert.match(sentPrompt, /^REVIEW-PROMPT\n[\s\S]*<known_mistakes front="main">[\s\S]*- \[pitfall\] retry-unbounded: retry without a budget[\s\S]*RUN-REVIEW-MD-MARKER/);
-  for (const absent of ["SEEN-PATH", "OTHER-FRONT-REPO"]) assert.ok(!sentPrompt.includes(absent), `the prompt carries ${absent}`);
+  assert.match(sentPrompt, /^REVIEW-PROMPT\n[\s\S]*<repo_review_policy front="main">[\s\S]*RUN-REVIEW-MD-MARKER/);
   assert.equal(readFileSync(promptFile, "utf8"), "REVIEW-PROMPT\n", "the --prompt file is left as it was");
   // REVIEW.md comes from the base, even when the change edits it and no --base is given.
   sh("git", ["checkout", "-q", "-b", "feature"]);
   write("REVIEW.md", "PR-OWN-INSTRUCTIONS\n");
   commitAll("docs: the change rewrites REVIEW.md");
   assert.equal(rr().status, 0);
-  assert.ok(calls().at(-1).stdin.includes("RUN-REVIEW-MD-MARKER") && !/<known_mistakes[\s\S]*PR-OWN-INSTRUCTIONS/.test(calls().at(-1).stdin));
+  assert.ok(calls().at(-1).stdin.includes("RUN-REVIEW-MD-MARKER") && !/<repo_review_policy[\s\S]*PR-OWN-INSTRUCTIONS/.test(calls().at(-1).stdin));
   const fixed = rr([], { role: "fix" });
   assert.equal(fixed.status, 0, fixed.output);
-  assert.ok(!calls().at(-1).stdin.includes("<known_mistakes"), "a fixer does not get the review block");
+  assert.ok(!calls().at(-1).stdin.includes("<repo_review_policy"), "a fixer does not get the review block");
   const delta2 = rr(["--resume", reviewed2.result.call]);
   assert.equal(delta2.status, 0, delta2.output);
-  assert.ok(!calls().at(-1).stdin.includes("<known_mistakes"), "a resumed session already has it");
+  assert.ok(!calls().at(-1).stdin.includes("<repo_review_policy"), "a resumed session already has it");
 
   newRepo("comments-no-default");
   sh("git", ["branch", "-m", "trunk"]);

@@ -9,36 +9,9 @@ cheapest fix is to stop the mistake before review. Three layers, cheapest first:
 
 Review stays the last line of defense, not the first.
 
-## Catalog
+## Repository policy (`REVIEW.md`)
 
-Keep one file per front: `patterns/<front>.md` in the state directory
-(`$AGENT_REVIEW_STATE`, default `~/.local/state/agent-review`). A front's file
-names that front's code and is processed only with that front's account. One
-entry per mechanism:
-
-```markdown
-## hover-only-action: row action visible only on hover
-- seen: 2026-01-15 front-app src/features/orders/components/order-row-actions.tsx:41; …
-- check: candidate
-```
-
-The catalog is also the patterns file the reviewers receive. `scripts/lib/known-mistakes.mjs` selects the
-entries whose `seen` or `check` line names the repository under review (by checkout, main checkout of a
-worktree, or remote name), keeps only each entry's title line and the first word of its check state, and
-injects them into the T1 prompt and the deep review prompt as a `<known_mistakes>` block of at most 6 KB. Open
-entries (`pitfall`, `not checkable`, `candidate`) come first; `enforced` ones come last and are marked as already
-caught by T0 or lint. `seen` lines, with their paths, heads and excerpts, never leave the catalog. The repository's
-committed `REVIEW.md` rides in the same block, and stays optional. Write each entry's title so it still reads
-well alone, without a path, and name the repository in `seen` or `check`, or the entry reaches no review.
-
-`check` is one of:
-
-- `candidate`;
-- `proposed <repo> PR #<n> (<rule>)`;
-- `enforced <repo>: <rule>`;
-- `pitfall <repo>: <AGENTS.md section or docs/solutions entry>`;
-- `structural <repo> PR #<n> (<type, helper or test>)`;
-- `not checkable: <why>`.
+Keep repository-specific review reminders in a committed `REVIEW.md` at the repository root (including `## Política de risco`). `scripts/lib/known-mistakes.mjs` reads `REVIEW.md` from the base commit (up to 4 KB) and injects it into the reviewer prompt as `<repo_review_policy>`, so a PR cannot rewrite its own reviewer rules. The local `patterns/<front>.md` catalog is retired.
 
 ## Weekly pass
 

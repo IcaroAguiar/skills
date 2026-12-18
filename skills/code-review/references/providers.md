@@ -1,7 +1,7 @@
 # Providers, fallback and the review ledger
 
 Every model call the review makes goes through one layer, whatever the account,
-harness or model: T1's lenses, the deep reviewer and the fixer. It answers three
+harness or model: the deep reviewer and the fixer. It answers three
 questions the same way everywhere:
 
 - **Who may see this code?** The repository's *front* (an account boundary) in
@@ -16,10 +16,9 @@ node scripts/review-run.mjs --role review -C <repo> --base <base-sha> --author-m
 node scripts/review-run.mjs --role review -C <repo> --base <old-head> --author-model <model|human> --prompt delta.md --out d.md --resume <call> --fresh-prompt full.md --full-base <base-sha>
 node scripts/review-run.mjs --role fix    -C <repo> --prompt fix.md --out f.md
 node scripts/review-run.mjs --plan --role review -C <repo> --author-model <model|human>   # candidates, calls nothing
-node scripts/review-ledger.mjs triage --t1 <t1-report> --decisions d.json
 node scripts/review-ledger.mjs triage --call <call> --decisions d.json
 node scripts/review-ledger.mjs record --front <front> --role review --provider <id> --status limit --until <iso>   # T3 calls; add --lines/--files from T0's route
-node scripts/review-ledger.mjs stats [--since 30] [--role t1] [--by size]
+node scripts/review-ledger.mjs stats [--since 30] [--role review] [--by size]
 node scripts/review-ledger.mjs limits
 node scripts/review-ledger.mjs clear <provider> --front <front>
 ```
@@ -225,6 +224,6 @@ configurations on the same kind of work before you change the policy.
 - **Cache share.** It should be high from the first request. A low share means
   something variable sits early in the prompt.
 - **Offline replay.** `review-eval` replays escaped bugs and known-clean changes
-  against a configuration before it reaches the policy (`references/t1.md`).
+  against `review-run` before a configuration reaches the policy.
   Its calls go to a separate ledger (`<state>/eval/`), so replays never skew
   the live numbers.
