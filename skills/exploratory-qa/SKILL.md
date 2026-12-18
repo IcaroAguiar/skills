@@ -33,7 +33,7 @@ Walk every touched flow yourself. For a new screen, an access rule or a long flo
 | `inputs` | someone typing what the form did not plan for | letters in numbers, pasted formats, spaces, 300 characters, extremes |
 | `wrong-person` | someone who must not see or do this | permissions, two tabs, two people |
 
-Layout check: `node <skill-dir>/scripts/ui_audit.mjs --url <url> --viewports 2560x1080,1920x1080,1440x900,1024x800,390x844 --crop-dir <dir>` measures overflow, clipping, overlap and mixed control heights. Each flag is a question you answer by looking; a flag on a look the user approved is listed as accepted.
+Layout check (Layer 1 deterministic): `node <skill-dir>/scripts/ui_audit.mjs --url <url> --preset 3up --crop-dir <dir> --out <dir>/report.json` checks phone (`390x844`), tablet (`768x1024`) and laptop (`1440x900`) for overflow, clipping, overlap, contrast and control alignment (use `--preset full` for ultrawide). For new screens, major redesigns or flagged views, escalate to the parallel 3-viewport multimodal visual critic and false-positive filter in [references/visual-critic.md](references/visual-critic.md). Each flag is a question you answer by looking; a flag on a look the user approved is listed as accepted.
 
 ## 3. Triage and fix
 
