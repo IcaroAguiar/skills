@@ -718,20 +718,24 @@ try {
   assert.match(baseless.output, /pass --base so the comment count can run/);
   assert.equal(calls().length, 0, "without a base nothing is sent");
 
-  // ---- 14. consensus mode: 2 parallel reviewers with severity voting and single-reviewer fallback ----
+  // ---- 14. consensus mode: 2 parallel reviewers with severity voting, fail-closed parsing, and fallback ----
   newRepo("consensus-repo");
   chain({ "claude-a": claude("m-claude"), "codex-b": codex("m-codex") }, ["claude-a", "codex-b"]);
   reset({
     answers: {
-      "m-claude": JSON.stringify({
+      "m-claude": "Resumo\n```json\n" + JSON.stringify({
+        verdict: "REQUEST_CHANGES",
         findings: [
           { severity: "high", file: "src/pay.ts", line: 12, title: "missing idempotency guard" },
+          { severity: "high", file: "src/mixed.ts", line: 10, title: "serious issue" },
           { severity: "high", file: "src/other.ts", line: 40, title: "only reviewer A flagged this" },
         ],
-      }),
+      }) + "\n```\n",
       "m-codex": JSON.stringify({
+        verdict: "REQUEST_CHANGES",
         findings: [
           { severity: "critical", file: "src/pay.ts", line: 15, title: "duplicate charge without idempotency key" },
+          { severity: "low", file: "src/mixed.ts", line: 15, title: "unrelated low nit near line 10" },
         ],
       }),
     },
@@ -740,15 +744,30 @@ try {
   assert.equal(voted.status, 0, voted.output);
   assert.equal(voted.result.mode, "consensus");
   assert.equal(voted.result.reviewers.length, 2);
-  assert.equal(voted.result.consensus.blockingCount, 1, "only agreed critical/high finding blocks");
-  assert.equal(voted.result.consensus.agreed.length, 1);
+  assert.equal(voted.result.consensus.blockingCount, 1, "high+low near same line must not false-consensus as blocking");
+  assert.equal(voted.result.consensus.unverifiedSerious, 1, "solitary high finding surfaces in unverifiedSerious");
+  assert.equal(voted.result.consensus.unparsedReviewers.length, 0);
+  assert.equal(voted.result.consensus.agreed.length, 2);
   assert.equal(voted.result.consensus.agreed[0].severity, "critical");
+  assert.equal(voted.result.consensus.agreed[1].blocking, false, "mixed high+low agreed group is non-blocking");
   assert.equal(voted.result.consensus.singleReviewer.length, 1);
   assert.equal(voted.result.consensus.degraded, false);
+  assert.equal(voted.result.consensus.sameFamily, false);
   assert.equal(callEvents().length, 2, "both parallel reviewer calls land in the ledger");
   assert.match(readFileSync(outFile, "utf8"), /Blocking findings.*: 1/);
-  // Degraded fallback: when only 1 independent candidate answers, serious findings still block.
-  reset({ "m-codex": "limit", answers: { "m-claude": "- [high] src/pay.ts:12 missing guard\n" } });
+  // Unparsed free-text REQUEST_CHANGES fails closed instead of reporting 0 blockers.
+  reset({
+    answers: {
+      "m-claude": "Há um problema grave na autenticação sem caminho explícito.\nVeredito: REQUEST_CHANGES\n",
+      "m-codex": "Sem achados bloqueantes.\nVeredito: APPROVE\n",
+    },
+  });
+  const failClosed = rr(["--consensus"]);
+  assert.equal(failClosed.status, 0, failClosed.output);
+  assert.equal(failClosed.result.consensus.unparsedReviewers.length, 1);
+  assert.ok(failClosed.result.consensus.blockingCount >= 1, "unparsed REQUEST_CHANGES must fail closed");
+  // Degraded fallback: when only 1 independent candidate answers, serious findings (incl. multi-line PT) still block.
+  reset({ "m-codex": "limit", answers: { "m-claude": "### 1. ALTA\nLocal: `src/pay.ts:12` falta guarda\nREQUEST_CHANGES\n" } });
   const degraded = rr(["--consensus"]);
   assert.equal(degraded.status, 0, degraded.output);
   assert.equal(degraded.result.consensus.degraded, true);

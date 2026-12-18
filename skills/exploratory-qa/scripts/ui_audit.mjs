@@ -83,6 +83,10 @@ function parseArgs(argv) {
       process.exit(2)
     }
   }
+  if (args.preset && argv.includes("--viewports")) {
+    console.error("Cannot combine --preset with --viewports")
+    process.exit(2)
+  }
   if (!args.url) {
     console.error(USAGE)
     process.exit(2)

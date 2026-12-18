@@ -57,7 +57,6 @@ scoped to that CLI's path) and `review-run` refuses to run.
         "haiku":      { "kind": "claude", "bin": "/abs/work-claude", "model": "claude-haiku-5-5" }
       },
       "roles": {
-        "t1":     [[{ "split": ["sonnet-med", "sonnet"] }], ["haiku"]],
         "review": ["codex-main", "sonnet"],
         "fix":    ["codex-main", "sonnet"]
       }
@@ -94,11 +93,11 @@ scoped to that CLI's path) and `review-run` refuses to run.
 
 | Kind | Roles | How it runs |
 | --- | --- | --- |
-| `claude` | t1, review, fix | `claude -p --output-format json`, no MCP, every unapproved permission denied. t1 and review: `Read,Grep,Glob` only, with no shell and not even git, because prefix rules cannot stop `git diff --output=<file>` from writing. Pass `--base`, and the diff comes in the prompt. The review session is kept for deltas. fix: `acceptEdits` plus `allowedTools`. |
-| `codex` | t1, review, fix | `codex exec --json`, sandbox `read-only` (t1 ephemeral) or `workspace-write` for fix; deltas use `exec resume`. The sandbox, not the prompt, keeps a reviewer read-only. |
-| `cursor` | t1, review | `cursor-agent -p --output-format json --mode ask --sandbox enabled --trust`, prompt on argv. Ask mode never edits, so it does not fix; it has no shell for review either, so pass `--base`. Its effort goes in the model id (`claude-sonnet-5-5[effort=high]`), which independence reads as the plain model. Outside T3 the CLI needs one `cursor-agent login`; until then each call is `auth` and falls back. Inside T3, set `t3` to the `cursor` instance. |
+| `claude` | review, fix | `claude -p --output-format json`, no MCP, every unapproved permission denied. review: `Read,Grep,Glob` only, with no shell and not even git, because prefix rules cannot stop `git diff --output=<file>` from writing. Pass `--base`, and the diff comes in the prompt. The review session is kept for deltas. fix: `acceptEdits` plus `allowedTools`. |
+| `codex` | review, fix | `codex exec --json`, sandbox `read-only` or `workspace-write` for fix; deltas use `exec resume`. The sandbox, not the prompt, keeps a reviewer read-only. |
+| `cursor` | review | `cursor-agent -p --output-format json --mode ask --sandbox enabled --trust`, prompt on argv. Ask mode never edits, so it does not fix; it has no shell for review either, so pass `--base`. Its effort goes in the model id (`claude-sonnet-5-5[effort=high]`), which independence reads as the plain model. Outside T3 the CLI needs one `cursor-agent login`; until then each call is `auth` and falls back. Inside T3, set `t3` to the `cursor` instance. |
 | `agy` | review | `agy -p --sandbox`, prompt on argv. Headless agy denies every command, so pass `--base` and it reviews only what the prompt carries. |
-| `command` | t1, review | `sh -c`, prompt on stdin, answer on stdout. Make it read-only yourself. As a reviewer it needs `model`, so independence can compare it. |
+| `command` | review | `sh -c`, prompt on stdin, answer on stdout. Make it read-only yourself. As a reviewer it needs `model`, so independence can compare it. |
 
 ## Fallback
 

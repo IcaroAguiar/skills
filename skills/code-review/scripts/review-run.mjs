@@ -233,9 +233,11 @@ async function main() {
   const unfit = (provider, resuming) => (!SHELL_KINDS.has(provider.kind) && !(resuming ? main : fresh ?? main).whole ? "the diff is too large to include and this reviewer has no shell to read it" : null);
 
   if (options.consensus) {
+    const consensusFormatNote = `\n<consensus_output_format>\nEnd your review with a fenced \`\`\`json block of shape {"verdict":"APPROVE|APPROVE_WITH_RESIDUAL_RISK|REQUEST_CHANGES","findings":[{"severity":"critical|high|medium|low","file":"path","line":1,"title":"...","preexisting":false}]}.\n</consensus_output_format>\n`;
+    const consensusPrompt = prompt + consensusFormatNote;
     const buckets = consensusBuckets(front, { authorModel: options.authorModel, headSha, unfit });
     const runs = await Promise.all(buckets.map((ids, slot) => dispatch({
-      front, role: "review", slot, prompt, root, effort, onlyProviders: new Set(ids),
+      front, role: "review", slot, prompt: consensusPrompt, root, effort, onlyProviders: new Set(ids),
       unfit, authorModel: options.authorModel, headSha, timeoutMs: options.timeout * 1000,
       label: options.label ? `${options.label} consensus-${slot + 1}` : `consensus-${slot + 1}`,
       size: diffSize(route), comments: counts(comments),
@@ -256,17 +258,33 @@ async function main() {
       call: entry.call,
       text: entry.text,
     })));
+    const families = new Set(okFinals.map((entry) => modelFamily(entry.resolvedModel ?? entry.model ?? "")));
+    const sameFamily = okFinals.length >= 2 && families.size < okFinals.length;
     writePrivateFile(options.out, merged.markdown);
     const result = {
       tool: "review-run", version: 1, mode: "consensus", front: front.name, role: "review", head: headSha, effort, status: "ok",
       call: okFinals[0].call, provider: okFinals[0].provider, model: okFinals[0].resolvedModel ?? okFinals[0].model ?? null,
       reviewers: okFinals.map((entry) => ({ call: entry.call, provider: entry.provider, model: entry.resolvedModel ?? entry.model ?? null, sessionId: entry.sessionId ?? null })),
-      consensus: { reviewerCount: merged.reviewerCount, blockingCount: merged.blockingCount, agreed: merged.agreed, singleReviewer: merged.singleReviewer, degraded: okFinals.length < 2 },
+      consensus: {
+        reviewerCount: merged.reviewerCount,
+        blockingCount: merged.blockingCount,
+        unverifiedSerious: merged.unverifiedSerious,
+        unparsedReviewers: merged.unparsedReviewers,
+        agreed: merged.agreed,
+        singleReviewer: merged.singleReviewer,
+        degraded: okFinals.length < 2,
+        sameFamily,
+      },
       out: options.out, attempts,
     };
     if (options.json) writeReport(options.json, result);
     const names = result.reviewers.map((entry) => `${entry.provider} (${entry.model ?? "?"})`).join(" + ");
-    console.log(`review-run review (consensus): ok via ${names} in ${elapsed(Date.now() - started)}  blocking=${merged.blockingCount} agreed=${merged.agreed.length} single=${merged.singleReviewer.length}${okFinals.length < 2 ? "  (single-reviewer fallback)" : ""}  answer: ${options.out}`);
+    const flags = [
+      okFinals.length < 2 ? "single-reviewer fallback" : null,
+      sameFamily ? "same-family reviewers" : null,
+      merged.unparsedReviewers.length ? `unparsed=${merged.unparsedReviewers.length}` : null,
+    ].filter(Boolean).join(", ");
+    console.log(`review-run review (consensus): ok via ${names} in ${elapsed(Date.now() - started)}  blocking=${merged.blockingCount} unverifiedSerious=${merged.unverifiedSerious} agreed=${merged.agreed.length} single=${merged.singleReviewer.length}${flags ? `  (${flags})` : ""}  answer: ${options.out}`);
     return;
   }
 

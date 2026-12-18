@@ -22,18 +22,19 @@ If a previously approved PR only needs a clean rebase onto a healthy default bra
 
 ## 2. Classify the risk
 
-Only **irreversible or high-risk** changes wait for the user's explicit yes:
+The repository's `REVIEW.md` (`## Política de risco`) takes precedence when present. Otherwise, **irreversible or high-risk** changes wait for the user's explicit yes:
 - money and billing;
 - clinical or safety-critical values;
 - authentication, login, and permissions;
-- destructive migrations (dropping or renaming columns or tables);
+- destructive migrations (dropping or renaming columns or tables) or changes that mutate production data/state;
+- deploy/CI changes that alter production access, permissions, or secrets;
 - public contracts, secrets/environment config, or an unapproved one-way architecture decision.
 
-Everything else — including additive migrations and routine CI/deploy updates — is **routine** and lands automatically once `verify`, CI, and the owed independent review pass (unless the repository's process keeps PRs open for human review).
+Everything else — including additive migrations and non-breaking CI/deploy tweaks when allowed by `REVIEW.md` — is **routine** and lands automatically once `verify`, CI, and the owed independent review pass (unless the repository's process keeps PRs open for human review).
 
 ## 3. Land or escalate
 
-- **Review owed and missing**: run `code-review` (using `--consensus` when T0 prints `CONSENSUS advise`), then start this gate again.
+- **Review owed and missing**: run `code-review` (using `--consensus` when T0 prints `CONSENSUS advise`), then start this gate again. If consensus reports `unparsedReviewers` or `unverifiedSerious > 0`, verify or escalate those findings before landing.
 - **Routine, CI green, owed review approved, no open threads, mergeable**: land it under standing authorization. A stack lands with one `gh stack merge <top PR> --yes`; otherwise `gh pr merge <pr> --squash --match-head-commit <headRefOid>` (or the repository's usual method), so a push after the check cannot land unreviewed. Watch any deploy it triggers until green; a failed deploy is escalated at once. The PostToolUse hook `scripts/closeout_after_merge.py` then reminds you to run `task-closeout`.
 - **Risky, blocked by repository rules, or failing a condition you cannot fix**: escalate.
 
