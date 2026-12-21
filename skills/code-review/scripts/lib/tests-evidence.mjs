@@ -9,6 +9,15 @@ const MAX_TEST_SCAN_BYTES = 2 * 1024 * 1024;
 const CASE_DECLARATION = /^\s*(?:(?:it|test)(?:\.(?:only|skip|todo|concurrent|sequential|fails|each))?\s*\(|Deno\.test\s*\(|(?:async\s+)?def\s+test_[A-Za-z0-9_]+\s*\(|func\s+Test[A-Za-z0-9_]+\s*\(|#\[test\]|@Test\b|func\s+test[A-Za-z0-9_]+\s*\()/;
 const MOCK_DECLARATION = /\b(?:vi|jest)\.(?:mock|doMock|spyOn)\s*\(|\bmock\.module\s*\(|\bsinon\.(?:stub|mock)\s*\(|\bmonkeypatch\.setattr\s*\(|@patch\s*\(|\bunittest\.mock\.patch\s*\(/;
 const SKIP_DECLARATION = /\b(?:it|test|describe)\.(?:skip|only|todo)\s*\(|@pytest\.mark\.skip\b|\bt\.Skip(?:Now|f)?\s*\(|\bXCTSkip\b/;
+const PARAMETRIZED_TEST = /\b(?:it|test|describe)\.(?:each|for)\s*(?:\(|`)|@pytest\.mark\.parametrize\b|\bpytest\.param\s*\(/;
+
+function fileHasParametrizedTests(root, file) {
+  const fullPath = join(root, file);
+  if (!existsSync(fullPath)) return false;
+  const stat = lstatSync(fullPath);
+  if (!stat.isFile() || stat.size > MAX_TEST_SCAN_BYTES) return false;
+  return PARAMETRIZED_TEST.test(readFileSync(fullPath, "utf8"));
+}
 
 function diffLinesForTestFile(root, base, file, addedEntry, from) {
   if (addedEntry === "all") {
@@ -36,6 +45,7 @@ export function collectTestEvidence(root, base, { added, changed, renamed, creat
   const e2e = { files: 0, created: 0, lines: 0, cases: { added: 0, removed: 0, net: 0 }, mocksAdded: 0, skipsAdded: 0 };
   const mockFiles = new Set();
   const skipFiles = new Set();
+  const parametrizedFiles = new Set();
   const seen = new Set();
 
   for (const file of changed) {
@@ -49,6 +59,7 @@ export function collectTestEvidence(root, base, { added, changed, renamed, creat
       bucket.created += created.has(file) ? 1 : 0;
       bucket.lines += addedCount(file);
     }
+    if (kind === "unit" && fileHasParametrizedTests(root, file)) parametrizedFiles.add(file);
     const { addedLines, removedLines } = diffLinesForTestFile(root, base, file, added.get(file), renamed.get(file));
     for (const line of addedLines) {
       if (CASE_DECLARATION.test(line)) bucket.cases.added += 1;
@@ -74,12 +85,14 @@ export function collectTestEvidence(root, base, { added, changed, renamed, creat
   const totalMocks = unit.mocksAdded + e2e.mocksAdded;
   if (totalSkips > 0) alerts.push(`skips/only added (+${totalSkips} in ${[...skipFiles].slice(0, 3).join(", ")})`);
   if (totalMocks > 0) alerts.push(`mocks/stubs added (+${totalMocks} in ${[...mockFiles].slice(0, 3).join(", ")})`);
+  if (parametrizedFiles.size > 0) alerts.push(`parametrized/table tests touched (${[...parametrizedFiles].slice(0, 3).join(", ")}); verify case balance with focused test collection`);
   if (unit.cases.net > 0) alerts.push(`unit test cases net +${unit.cases.net} (+${unit.cases.added}/-${unit.cases.removed}); verify each added case covers a real gap`);
 
   const evidence = {
     unit,
     e2e,
     sourceLines,
+    parametrizedFiles: [...parametrizedFiles],
     alerts,
   };
   evidence.evidenceMarkdown = formatTestEvidenceMarkdown(evidence, checks);

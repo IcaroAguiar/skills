@@ -84,6 +84,11 @@ try {
   assert.equal(only.status, 0, only.output);
   assert.doesNotMatch(only.stdout, /escaped/);
 
+  const noisyOut = join(workspace, "noisy.json");
+  const noisy = evalTool(["run", "--cases", cases, "--only", "quiet", "--json", noisyOut, "--config", `upper=--reviewer-cmd 'upper=printf "%s\\n" "- [HIGH] README.md:1 false positive"'`]);
+  assert.equal(noisy.status, 0, noisy.output);
+  assert.equal(JSON.parse(readFileSync(noisyOut, "utf8")).results[0].noise, 1, "uppercase [HIGH] counts as serious noise");
+
   const worktrees = sh("git", ["worktree", "list", "--porcelain"]).split("\n").filter((line) => line.startsWith("worktree "));
   assert.equal(worktrees.length, 1, `worktrees left behind:\n${worktrees.join("\n")}`);
 
