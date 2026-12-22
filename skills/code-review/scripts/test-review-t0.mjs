@@ -376,14 +376,17 @@ try {
   assert.deepEqual([testReport.unit.files, testReport.unit.created, testReport.unit.lines, testReport.e2e.files, testReport.e2e.created, testReport.e2e.lines, testReport.sourceLines], [5, 4, 15, 3, 3, 9, 21]);
   assert.match(testReport.evidenceMarkdown, /### Ephemeral test evidence/);
   write("src/old.test.ts", "it('removed', () => {});\n");
+  write("src/table.test.ts", "test.each([\n  [1],\n])('row %i', () => {});\n");
   commit("seed unit case");
   write("src/old.test.ts", "vi.mock('./db');\nit('added one', () => {});\nit.skip('skipped', () => {});\n");
+  write("src/table.test.ts", "test.each([\n  [1],\n  [2],\n])('row %i', () => {});\n");
   const theater = reviewT0(["--no-checks"]);
   assert.equal(theater.status, 0, theater.output);
   assert.deepEqual(theater.report.tests.unit.cases, { added: 2, removed: 1, net: 1 });
   assert.deepEqual([theater.report.tests.unit.mocksAdded, theater.report.tests.unit.skipsAdded], [1, 1]);
+  assert.deepEqual(theater.report.tests.parametrizedFiles, ["src/table.test.ts"]);
   assert.match(theater.output, /cases \+2\/-1 \(net \+1\)/);
-  assert.match(theater.output, /TESTS alerts: skips\/only added \(\+1 in src\/old\.test\.ts\); mocks\/stubs added \(\+1 in src\/old\.test\.ts\); unit test cases net \+1/);
+  assert.match(theater.output, /TESTS alerts: skips\/only added \(\+1 in src\/old\.test\.ts\); mocks\/stubs added \(\+1 in src\/old\.test\.ts\); parametrized\/table tests touched \(src\/table\.test\.ts\); verify case balance with focused test collection; unit test cases net \+1/);
   sh("git", ["reset", "-q", "--hard", "HEAD~1"]);
   write("src/a.ts", code(20));
   write("e2e/login.spec.ts", code(3));

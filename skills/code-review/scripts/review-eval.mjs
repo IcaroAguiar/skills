@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stateDir } from "./lib/ledger.mjs";
+import { extractFindings as parseAnswerFindings } from "./lib/consensus.mjs";
 import { git, readJson, run, stopGroups, writeReport } from "./lib/repo.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -141,15 +142,11 @@ function readCases(path, optional = false) {
 
 const node = (script, args, options) => run(process.execPath, [join(scripts, script), ...args], options);
 
-function extractFindings(text) {
-  const parsed = readJson(() => text);
-  if (parsed && Array.isArray(parsed.findings)) return parsed.findings;
-  const spots = [];
-  for (const line of String(text ?? "").split("\n")) {
-    const match = /\b(critical|high|medium|low|P1|P2|P3)\b[^\n]*?([\w./-]+\.[A-Za-z0-9]+):(\d+)/i.exec(line);
-    if (match) spots.push({ severity: match[1], file: match[2], line: Number(match[3]), preexisting: /pre-?existing|pr[eé]-?existente/i.test(line) });
+function spotsFromRun(report, answer) {
+  if (report?.mode === "consensus" && report.consensus) {
+    return [...(report.consensus.agreed ?? []), ...(report.consensus.singleReviewer ?? [])];
   }
-  return spots;
+  return parseAnswerFindings(answer, report?.provider ?? "reviewer").findings;
 }
 
 function prepareConfigArgs(args, tmp) {
@@ -206,14 +203,17 @@ async function review(entry, config, work, keep) {
 }
 
 function score(entry, report, answer) {
-  const spots = extractFindings(answer);
+  const spots = spotsFromRun(report, answer);
   const attempts = report?.attempts ?? [];
   const near = (spot, item) => spot.file === item.file && (spot.line == null || item.line == null || Math.abs(spot.line - item.line) <= NEAR_LINES);
-  const serious = (sev) => ["P1", "P2", "critical", "high"].includes(String(sev ?? ""));
+  const serious = (sev) => ["p1", "p2", "critical", "high"].includes(String(sev ?? "").trim().toLowerCase());
+  const noiseCount = report?.mode === "consensus" && report.consensus
+    ? (report.consensus.blockingCount ?? 0)
+    : spots.filter((spot) => serious(spot.severity) && !spot.preexisting).length;
   return {
     expected: entry.expected.length,
     hits: entry.expected.filter((item) => spots.some((spot) => near(spot, item))).length,
-    noise: entry.expected.length ? null : spots.filter((spot) => serious(spot.severity) && !spot.preexisting).length,
+    noise: entry.expected.length ? null : noiseCount,
     costUsd: attempts.reduce((sum, attempt) => sum + (attempt.costUsd ?? 0), 0),
     reviewersOk: report?.status === "ok" ? 1 : 0,
     reviewersFailed: report?.status === "ok" ? 0 : 1,
